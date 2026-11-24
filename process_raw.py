@@ -1,3 +1,4 @@
+import argparse
 import html
 import json
 import logging
@@ -16,6 +17,8 @@ try:
 except ImportError:  # pragma: no cover - optional runtime fallback
     spacy = None
     PhraseMatcher = None
+
+from skill_taxonomy import SKILL_TAXONOMY, SkillSpec
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO"),
@@ -36,16 +39,6 @@ SPACY_MODEL = os.getenv("SPACY_MODEL", "en_core_web_sm")
 
 
 @dataclass(frozen=True)
-class SkillSpec:
-    skill_name: str
-    skill_category: str
-    taxonomy_code: str
-    regex_patterns: tuple[str, ...]
-    nlp_phrases: tuple[str, ...] = ()
-    case_sensitive_regex: bool = False
-
-
-@dataclass(frozen=True)
 class ExtractedSkill:
     skill_name: str
     skill_category: str
@@ -53,595 +46,6 @@ class ExtractedSkill:
     confidence_score: Decimal
     extraction_method: str
 
-
-SKILL_TAXONOMY: tuple[SkillSpec, ...] = (
-    # Programming Languages
-    SkillSpec(
-        "Python",
-        "Programming Language",
-        "ICT-PROG-001",
-        (r"\bpython\b",),
-        ("python",),
-    ),
-    SkillSpec(
-        "Java",
-        "Programming Language",
-        "ICT-PROG-002",
-        (r"\bjava\b(?!\s*script)",),
-        ("java",),
-    ),
-    SkillSpec(
-        "JavaScript",
-        "Programming Language",
-        "ICT-PROG-003",
-        (r"\b(?:java\s*script|js|es6)\b",),
-        ("javascript", "java script"),
-    ),
-    SkillSpec(
-        "TypeScript",
-        "Programming Language",
-        "ICT-PROG-004",
-        (r"\btype\s*script\b",),
-        ("typescript",),
-    ),
-    SkillSpec(
-        "C#",
-        "Programming Language",
-        "ICT-PROG-005",
-        (r"(?<![A-Za-z0-9_])c#(?![A-Za-z0-9_])", r"\bc\s*sharp\b"),
-        ("c sharp",),
-    ),
-    SkillSpec(
-        "C++",
-        "Programming Language",
-        "ICT-PROG-006",
-        (r"(?<![A-Za-z0-9_])c\+\+(?![A-Za-z0-9_])",),
-        (),
-    ),
-    SkillSpec(
-        "C",
-        "Programming Language",
-        "ICT-PROG-007",
-        (r"(?<![A-Za-z0-9_+#])C(?=\s*(?:,|/|programming\b|\band\s+C\+\+))",),
-        (),
-        case_sensitive_regex=True,
-    ),
-    SkillSpec(
-        "Go",
-        "Programming Language",
-        "ICT-PROG-008",
-        (r"\bgolang\b", r"(?<![A-Za-z0-9_])Go(?=\s*(?:,|/|\)|lang\b|language\b|developer\b))"),
-        ("golang",),
-        case_sensitive_regex=False,
-    ),
-    SkillSpec(
-        "PHP",
-        "Programming Language",
-        "ICT-PROG-009",
-        (r"\bphp\b",),
-        ("php",),
-    ),
-    SkillSpec(
-        "Ruby",
-        "Programming Language",
-        "ICT-PROG-010",
-        (r"\bruby(?:\s+on\s+rails)?\b",),
-        ("ruby", "ruby on rails"),
-    ),
-    SkillSpec(
-        "Kotlin",
-        "Programming Language",
-        "ICT-PROG-011",
-        (r"\bkotlin\b",),
-        ("kotlin",),
-    ),
-    SkillSpec(
-        "Swift",
-        "Programming Language",
-        "ICT-PROG-012",
-        (r"\bswift(?:ui)?\b",),
-        ("swift", "swiftui"),
-    ),
-    SkillSpec(
-        "Rust",
-        "Programming Language",
-        "ICT-PROG-013",
-        (r"\brust\b",),
-        ("rust",),
-    ),
-    SkillSpec(
-        "Scala",
-        "Programming Language",
-        "ICT-PROG-014",
-        (r"\bscala\b",),
-        ("scala",),
-    ),
-    SkillSpec(
-        "R",
-        "Programming Language",
-        "ICT-PROG-015",
-        (r"(?<![A-Za-z0-9_])R(?=\s*(?:,|/|programming\b|studio\b|\band\s+Python\b))", r"\brstudio\b"),
-        ("rstudio",),
-        case_sensitive_regex=True,
-    ),
-    SkillSpec(
-        "SQL",
-        "Programming Language",
-        "ICT-PROG-016",
-        (r"\b(?:sql|t-sql|pl/sql|plsql)\b",),
-        ("sql", "t-sql", "pl/sql"),
-    ),
-    SkillSpec(
-        "Bash / Shell",
-        "Programming Language",
-        "ICT-PROG-017",
-        (r"\b(?:bash|shell\s+script(?:ing)?|powershell)\b",),
-        ("bash", "shell scripting", "powershell"),
-    ),
-    SkillSpec(
-        "Dart",
-        "Programming Language",
-        "ICT-PROG-018",
-        (r"\bdart\b",),
-        ("dart",),
-    ),
-    # Frameworks & Libraries
-    SkillSpec(
-        "React",
-        "Framework & Library",
-        "ICT-FWK-001",
-        (r"\breact(?:\.?js)?\b",),
-        ("react", "reactjs", "react.js"),
-    ),
-    SkillSpec(
-        "Angular",
-        "Framework & Library",
-        "ICT-FWK-002",
-        (r"\bangular(?:\.?js)?\b",),
-        ("angular", "angularjs"),
-    ),
-    SkillSpec(
-        "Vue.js",
-        "Framework & Library",
-        "ICT-FWK-003",
-        (r"\bvue(?:\.?js)?\b",),
-        ("vue", "vuejs", "vue.js"),
-    ),
-    SkillSpec(
-        "Next.js",
-        "Framework & Library",
-        "ICT-FWK-004",
-        (r"\bnext\.?js\b",),
-        ("nextjs", "next.js"),
-    ),
-    SkillSpec(
-        "Node.js",
-        "Framework & Library",
-        "ICT-FWK-005",
-        (r"\bnode\.?js\b",),
-        ("nodejs", "node.js"),
-    ),
-    SkillSpec(
-        "Spring Boot",
-        "Framework & Library",
-        "ICT-FWK-006",
-        (r"\bspring\s*boot\b", r"\bspring\s+framework\b"),
-        ("spring boot", "spring framework"),
-    ),
-    SkillSpec(
-        ".NET",
-        "Framework & Library",
-        "ICT-FWK-007",
-        (r"(?<![A-Za-z0-9_])\.net(?:\s+core)?\b", r"\basp\.net\b", r"\bdotnet\b"),
-        ("asp.net", "dotnet", ".net core"),
-    ),
-    SkillSpec(
-        "Django",
-        "Framework & Library",
-        "ICT-FWK-008",
-        (r"\bdjango\b",),
-        ("django",),
-    ),
-    SkillSpec(
-        "Flask",
-        "Framework & Library",
-        "ICT-FWK-009",
-        (r"\bflask\b",),
-        ("flask",),
-    ),
-    SkillSpec(
-        "FastAPI",
-        "Framework & Library",
-        "ICT-FWK-010",
-        (r"\bfastapi\b",),
-        ("fastapi",),
-    ),
-    SkillSpec(
-        "Laravel",
-        "Framework & Library",
-        "ICT-FWK-011",
-        (r"\blaravel\b",),
-        ("laravel",),
-    ),
-    SkillSpec(
-        "Flutter",
-        "Framework & Library",
-        "ICT-FWK-012",
-        (r"\bflutter\b",),
-        ("flutter",),
-    ),
-    SkillSpec(
-        "React Native",
-        "Framework & Library",
-        "ICT-FWK-013",
-        (r"\breact\s+native\b",),
-        ("react native",),
-    ),
-    SkillSpec(
-        "REST API",
-        "Framework & Library",
-        "ICT-FWK-014",
-        (r"\brest(?:ful)?\s*apis?\b",),
-        ("rest api", "restful api"),
-    ),
-    SkillSpec(
-        "GraphQL",
-        "Framework & Library",
-        "ICT-FWK-015",
-        (r"\bgraphql\b",),
-        ("graphql",),
-    ),
-    SkillSpec(
-        "Microservices",
-        "Framework & Library",
-        "ICT-FWK-016",
-        (r"\bmicroservices?\b",),
-        ("microservices", "microservice"),
-    ),
-    # Cloud & DevOps
-    SkillSpec(
-        "AWS",
-        "Cloud",
-        "ICT-CLD-001",
-        (r"\b(?:aws|amazon\s+web\s+services)\b",),
-        ("aws", "amazon web services"),
-    ),
-    SkillSpec(
-        "Microsoft Azure",
-        "Cloud",
-        "ICT-CLD-002",
-        (r"\b(?:microsoft\s+)?azure\b",),
-        ("azure", "microsoft azure"),
-    ),
-    SkillSpec(
-        "Google Cloud Platform",
-        "Cloud",
-        "ICT-CLD-003",
-        (r"\b(?:gcp|google\s+cloud(?:\s+platform)?)\b",),
-        ("gcp", "google cloud", "google cloud platform"),
-    ),
-    SkillSpec(
-        "Docker",
-        "Cloud",
-        "ICT-CLD-004",
-        (r"\bdocker\b",),
-        ("docker",),
-    ),
-    SkillSpec(
-        "Kubernetes",
-        "Cloud",
-        "ICT-CLD-005",
-        (r"\b(?:kubernetes|k8s)\b",),
-        ("kubernetes", "k8s"),
-    ),
-    SkillSpec(
-        "Terraform",
-        "Cloud",
-        "ICT-CLD-006",
-        (r"\bterraform\b",),
-        ("terraform",),
-    ),
-    SkillSpec(
-        "Ansible",
-        "Cloud",
-        "ICT-CLD-007",
-        (r"\bansible\b",),
-        ("ansible",),
-    ),
-    SkillSpec(
-        "CI/CD",
-        "DevOps",
-        "ICT-DEV-001",
-        (r"\bci\s*/\s*cd\b", r"\bcontinuous\s+integration\b", r"\bcontinuous\s+delivery\b"),
-        ("continuous integration", "continuous delivery", "continuous deployment"),
-    ),
-    SkillSpec(
-        "Git",
-        "DevOps",
-        "ICT-DEV-002",
-        (r"\b(?:git|github|gitlab|bitbucket)\b",),
-        ("git", "github", "gitlab", "bitbucket"),
-    ),
-    SkillSpec(
-        "Jenkins",
-        "DevOps",
-        "ICT-DEV-003",
-        (r"\bjenkins\b",),
-        ("jenkins",),
-    ),
-    SkillSpec(
-        "Linux",
-        "IT Infrastructure",
-        "ICT-INF-001",
-        (r"\b(?:linux|ubuntu|rhel|red\s+hat|centos)\b",),
-        ("linux", "ubuntu", "red hat"),
-    ),
-    # Databases
-    SkillSpec(
-        "PostgreSQL",
-        "Database",
-        "ICT-DB-001",
-        (r"\b(?:postgres(?:ql)?)\b",),
-        ("postgresql", "postgres"),
-    ),
-    SkillSpec(
-        "MySQL",
-        "Database",
-        "ICT-DB-002",
-        (r"\b(?:mysql|mariadb)\b",),
-        ("mysql", "mariadb"),
-    ),
-    SkillSpec(
-        "Microsoft SQL Server",
-        "Database",
-        "ICT-DB-003",
-        (r"\b(?:ms\s*sql|sql\s+server|mssql)\b",),
-        ("sql server", "ms sql", "mssql"),
-    ),
-    SkillSpec(
-        "Oracle Database",
-        "Database",
-        "ICT-DB-004",
-        (r"\boracle(?:\s+db|\s+database)?\b",),
-        ("oracle database", "oracle db"),
-    ),
-    SkillSpec(
-        "MongoDB",
-        "Database",
-        "ICT-DB-005",
-        (r"\bmongo\s*db\b",),
-        ("mongodb",),
-    ),
-    SkillSpec(
-        "Redis",
-        "Database",
-        "ICT-DB-006",
-        (r"\bredis\b",),
-        ("redis",),
-    ),
-    SkillSpec(
-        "Elasticsearch",
-        "Database",
-        "ICT-DB-007",
-        (r"\belastic\s*search\b",),
-        ("elasticsearch",),
-    ),
-    SkillSpec(
-        "Snowflake",
-        "Database",
-        "ICT-DB-008",
-        (r"\bsnowflake\b",),
-        ("snowflake",),
-    ),
-    SkillSpec(
-        "BigQuery",
-        "Database",
-        "ICT-DB-009",
-        (r"\bbig\s*query\b",),
-        ("bigquery",),
-    ),
-    # Data & AI
-    SkillSpec(
-        "Power BI",
-        "Data & Analytics",
-        "ICT-DAT-001",
-        (r"\bpower\s*bi\b",),
-        ("power bi", "powerbi"),
-    ),
-    SkillSpec(
-        "Tableau",
-        "Data & Analytics",
-        "ICT-DAT-002",
-        (r"\btableau\b",),
-        ("tableau",),
-    ),
-    SkillSpec(
-        "Apache Spark",
-        "Data & Analytics",
-        "ICT-DAT-003",
-        (r"\b(?:apache\s+)?(?:py)?spark\b",),
-        ("apache spark", "pyspark"),
-    ),
-    SkillSpec(
-        "Apache Kafka",
-        "Data & Analytics",
-        "ICT-DAT-004",
-        (r"\b(?:apache\s+)?kafka\b",),
-        ("kafka", "apache kafka"),
-    ),
-    SkillSpec(
-        "Apache Airflow",
-        "Data & Analytics",
-        "ICT-DAT-005",
-        (r"\b(?:apache\s+)?airflow\b",),
-        ("airflow", "apache airflow"),
-    ),
-    SkillSpec(
-        "ETL",
-        "Data & Analytics",
-        "ICT-DAT-006",
-        (r"\betl\b", r"\bdata\s+pipeline(?:s)?\b"),
-        ("etl", "data pipeline", "data pipelines"),
-    ),
-    SkillSpec(
-        "Machine Learning",
-        "Data & Analytics",
-        "ICT-DAT-007",
-        (r"\bmachine\s+learning\b", r"\bscikit[- ]?learn\b"),
-        ("machine learning", "scikit-learn"),
-    ),
-    SkillSpec(
-        "Deep Learning",
-        "Data & Analytics",
-        "ICT-DAT-008",
-        (r"\b(?:deep\s+learning|tensorflow|pytorch)\b",),
-        ("deep learning", "tensorflow", "pytorch"),
-    ),
-    SkillSpec(
-        "Natural Language Processing",
-        "Data & Analytics",
-        "ICT-DAT-009",
-        (r"\bnatural\s+language\s+processing\b", r"\bnlp\b", r"\bspacy\b"),
-        ("natural language processing", "spacy"),
-    ),
-    SkillSpec(
-        "Generative AI / LLMs",
-        "Data & Analytics",
-        "ICT-DAT-010",
-        (r"\b(?:generative\s+ai|gen\s*ai|llms?|large\s+language\s+models?|langchain)\b",),
-        ("generative ai", "genai", "large language model", "langchain"),
-    ),
-    SkillSpec(
-        "Microsoft Excel",
-        "Data & Analytics",
-        "ICT-DAT-011",
-        (r"\b(?:ms\s+|microsoft\s+)?excel\b",),
-        ("microsoft excel", "excel"),
-    ),
-    # Cybersecurity
-    SkillSpec(
-        "Network Security",
-        "Cybersecurity",
-        "ICT-SEC-001",
-        (r"\b(?:network\s+security|firewall(?:s)?|ids/ips|vpn)\b",),
-        ("network security", "firewall", "firewalls"),
-    ),
-    SkillSpec(
-        "SIEM / SOC",
-        "Cybersecurity",
-        "ICT-SEC-002",
-        (r"\b(?:siem|splunk|qradar|sentinel|soc\s+analyst|security\s+operations)\b",),
-        ("siem", "splunk", "security operations"),
-    ),
-    SkillSpec(
-        "Penetration Testing",
-        "Cybersecurity",
-        "ICT-SEC-003",
-        (r"\b(?:penetration\s+test(?:ing)?|pen\s*test(?:ing)?|vulnerability\s+assessment|vapt)\b",),
-        ("penetration testing", "vulnerability assessment", "vapt"),
-    ),
-    SkillSpec(
-        "ISO 27001 / Governance",
-        "Cybersecurity",
-        "ICT-SEC-004",
-        (r"\b(?:iso\s*27001|nist|owasp|pdpa|gdpr|zero\s+trust)\b",),
-        ("iso 27001", "nist", "owasp", "zero trust"),
-    ),
-    SkillSpec(
-        "IAM",
-        "Cybersecurity",
-        "ICT-SEC-005",
-        (r"\b(?:identity\s+and\s+access\s+management|iam|okta|single\s+sign[- ]on|sso)\b",),
-        ("identity and access management", "okta"),
-    ),
-    # IT Infrastructure & Enterprise Systems
-    SkillSpec(
-        "Networking (TCP/IP & Cisco)",
-        "IT Infrastructure",
-        "ICT-INF-002",
-        (r"\b(?:tcp/ip|cisco|ccna|ccnp|routing|switching|bgp|vlan|dns|dhcp)\b",),
-        ("cisco", "ccna", "ccnp", "routing", "switching"),
-    ),
-    SkillSpec(
-        "Windows Server / Active Directory",
-        "IT Infrastructure",
-        "ICT-INF-003",
-        (r"\b(?:windows\s+server|active\s+directory|microsoft\s+365|office\s+365|o365|m365)\b",),
-        ("windows server", "active directory", "microsoft 365", "office 365"),
-    ),
-    SkillSpec(
-        "VMware / Virtualization",
-        "IT Infrastructure",
-        "ICT-INF-004",
-        (r"\b(?:vmware|vsphere|esxi|hyper-v|virtualization)\b",),
-        ("vmware", "vsphere", "virtualization"),
-    ),
-    SkillSpec(
-        "ITIL / ServiceNow",
-        "IT Infrastructure",
-        "ICT-INF-005",
-        (r"\b(?:itil|servicenow|service\s+now)\b",),
-        ("itil", "servicenow"),
-    ),
-    SkillSpec(
-        "SAP / ERP",
-        "Enterprise Systems",
-        "ICT-ENT-001",
-        (r"\b(?:sap(?:\s+s/4hana|\s+abap|\s+fico|\s+mm|\s+sd)?|erp|salesforce|dynamics\s+365)\b",),
-        ("sap", "erp", "salesforce", "dynamics 365"),
-    ),
-    # QA & Testing
-    SkillSpec(
-        "Test Automation",
-        "QA & Testing",
-        "ICT-QA-001",
-        (r"\b(?:selenium|playwright|cypress|appium|jmeter|postman|automated\s+testing)\b",),
-        ("selenium", "playwright", "cypress", "jmeter", "postman", "automated testing"),
-    ),
-    # Soft Skills & Methodologies
-    SkillSpec(
-        "Agile / Scrum",
-        "Soft Skill",
-        "ICT-SFT-001",
-        (r"\b(?:agile|scrum|kanban|jira)\b",),
-        ("agile", "scrum", "kanban", "jira"),
-    ),
-    SkillSpec(
-        "Communication",
-        "Soft Skill",
-        "ICT-SFT-002",
-        (r"\bcommunication\s+skills?\b", r"\bstrong\s+communication\b"),
-        ("communication skills", "interpersonal skills"),
-    ),
-    SkillSpec(
-        "Problem Solving",
-        "Soft Skill",
-        "ICT-SFT-003",
-        (r"\bproblem[- ]solving\b", r"\banalytical\s+(?:skills?|thinking)\b"),
-        ("problem solving", "analytical skills", "analytical thinking"),
-    ),
-    SkillSpec(
-        "Leadership",
-        "Soft Skill",
-        "ICT-SFT-004",
-        (r"\b(?:leadership|people\s+management|mentoring)\b",),
-        ("leadership", "people management", "mentoring"),
-    ),
-    SkillSpec(
-        "Stakeholder Management",
-        "Soft Skill",
-        "ICT-SFT-005",
-        (r"\bstakeholder\s+management\b",),
-        ("stakeholder management",),
-    ),
-    SkillSpec(
-        "Project Management",
-        "Soft Skill",
-        "ICT-SFT-006",
-        (r"\b(?:project\s+management|pmp|prince2)\b",),
-        ("project management", "pmp", "prince2"),
-    ),
-)
 
 # Role category mapping rules evaluated in priority order
 ROLE_CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -817,163 +221,316 @@ ROLE_CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
 )
 
-# Canonical Malaysian state / region normalization
+# Malaysian Federal Territories (valid as both city and state/territory when no suburb is given)
+FEDERAL_TERRITORIES: frozenset[str] = frozenset(
+    {
+        "Kuala Lumpur",
+        "Putrajaya",
+        "Labuan",
+    }
+)
+
+# Canonical Malaysian state / federal territory normalization (no region groups)
 STATE_ALIASES: dict[str, str] = {
+    # Federal Territories
     "kuala lumpur": "Kuala Lumpur",
     "federal territory of kuala lumpur": "Kuala Lumpur",
+    "kuala lumpur federal territory": "Kuala Lumpur",
     "wilayah persekutuan kuala lumpur": "Kuala Lumpur",
+    "wilayah persekutuan kl": "Kuala Lumpur",
     "wp kuala lumpur": "Kuala Lumpur",
     "w.p. kuala lumpur": "Kuala Lumpur",
+    "wp. kuala lumpur": "Kuala Lumpur",
+    "w.p kuala lumpur": "Kuala Lumpur",
     "kl": "Kuala Lumpur",
-    "selangor": "Selangor",
-    "selangor darul ehsan": "Selangor",
     "putrajaya": "Putrajaya",
     "federal territory of putrajaya": "Putrajaya",
+    "putrajaya federal territory": "Putrajaya",
     "wilayah persekutuan putrajaya": "Putrajaya",
     "wp putrajaya": "Putrajaya",
+    "w.p. putrajaya": "Putrajaya",
+    "wp. putrajaya": "Putrajaya",
+    "w.p putrajaya": "Putrajaya",
+    "labuan": "Labuan",
+    "federal territory of labuan": "Labuan",
+    "labuan federal territory": "Labuan",
+    "wilayah persekutuan labuan": "Labuan",
+    "wp labuan": "Labuan",
+    "w.p. labuan": "Labuan",
+    "wp. labuan": "Labuan",
+    "w.p labuan": "Labuan",
+    # Malaysian States
+    "selangor": "Selangor",
+    "selangor darul ehsan": "Selangor",
     "penang": "Penang",
     "pulau pinang": "Penang",
+    "p. pinang": "Penang",
     "johor": "Johor",
+    "johore": "Johor",
     "johor darul ta'zim": "Johor",
+    "johor darul takzim": "Johor",
     "perak": "Perak",
     "perak darul ridzuan": "Perak",
     "melaka": "Melaka",
     "malacca": "Melaka",
     "negeri sembilan": "Negeri Sembilan",
+    "negeri sembilan darul khusus": "Negeri Sembilan",
+    "n. sembilan": "Negeri Sembilan",
     "pahang": "Pahang",
+    "pahang darul makmur": "Pahang",
     "kedah": "Kedah",
+    "kedah darul aman": "Kedah",
     "kelantan": "Kelantan",
+    "kelantan darul naim": "Kelantan",
     "terengganu": "Terengganu",
+    "terengganu darul iman": "Terengganu",
+    "trengganu": "Terengganu",
     "perlis": "Perlis",
+    "perlis indera kayangan": "Perlis",
     "sabah": "Sabah",
     "sarawak": "Sarawak",
-    "labuan": "Labuan",
+}
+
+# Spelling variants and abbreviations normalized to canonical city/suburb names
+CITY_ALIASES: dict[str, str] = {
+    "kl": "Kuala Lumpur",
+    "wp kuala lumpur": "Kuala Lumpur",
+    "w.p. kuala lumpur": "Kuala Lumpur",
+    "wp. kuala lumpur": "Kuala Lumpur",
+    "w.p kuala lumpur": "Kuala Lumpur",
+    "wilayah persekutuan kuala lumpur": "Kuala Lumpur",
+    "wilayah persekutuan kl": "Kuala Lumpur",
+    "federal territory of kuala lumpur": "Kuala Lumpur",
+    "kuala lumpur federal territory": "Kuala Lumpur",
+    "putrajaya federal territory": "Putrajaya",
+    "federal territory of putrajaya": "Putrajaya",
+    "wilayah persekutuan putrajaya": "Putrajaya",
+    "wp putrajaya": "Putrajaya",
+    "w.p. putrajaya": "Putrajaya",
+    "wp. putrajaya": "Putrajaya",
+    "w.p putrajaya": "Putrajaya",
+    "labuan federal territory": "Labuan",
     "federal territory of labuan": "Labuan",
-    "klang valley": "Klang Valley",
-    "remote": "Remote",
+    "wilayah persekutuan labuan": "Labuan",
+    "wp labuan": "Labuan",
+    "w.p. labuan": "Labuan",
+    "wp. labuan": "Labuan",
+    "w.p labuan": "Labuan",
+    "pj": "Petaling Jaya",
+    "jb": "Johor Bahru",
+    "johor baharu": "Johor Bahru",
+    "georgetown": "George Town",
+    "prai": "Perai",
+    "kk": "Kota Kinabalu",
+    "malacca": "Melaka",
 }
 
-# Cities / suburbs mapped to (canonical_city, region_group_or_state)
-CITY_TO_LOCATION: dict[str, tuple[str, str]] = {
-    # Kuala Lumpur & Klang Valley
-    "kuala lumpur": ("Kuala Lumpur", "Klang Valley"),
-    "kl sentral": ("Kuala Lumpur", "Klang Valley"),
-    "klcc": ("Kuala Lumpur", "Klang Valley"),
-    "bangsar": ("Kuala Lumpur", "Klang Valley"),
-    "bangsar south": ("Kuala Lumpur", "Klang Valley"),
-    "mid valley": ("Kuala Lumpur", "Klang Valley"),
-    "bukit bintang": ("Kuala Lumpur", "Klang Valley"),
-    "mont kiara": ("Kuala Lumpur", "Klang Valley"),
-    "damansara heights": ("Kuala Lumpur", "Klang Valley"),
-    "kepong": ("Kuala Lumpur", "Klang Valley"),
-    "setapak": ("Kuala Lumpur", "Klang Valley"),
-    "wangsa maju": ("Kuala Lumpur", "Klang Valley"),
-    "bukit jalil": ("Kuala Lumpur", "Klang Valley"),
-    "cheras": ("Kuala Lumpur", "Klang Valley"),
-    "sentul": ("Kuala Lumpur", "Klang Valley"),
-    "petaling jaya": ("Petaling Jaya", "Klang Valley"),
-    "pj": ("Petaling Jaya", "Klang Valley"),
-    "damansara": ("Petaling Jaya", "Klang Valley"),
-    "kota damansara": ("Petaling Jaya", "Klang Valley"),
-    "mutiara damansara": ("Petaling Jaya", "Klang Valley"),
-    "bandar utama": ("Petaling Jaya", "Klang Valley"),
-    "ara damansara": ("Petaling Jaya", "Klang Valley"),
-    "kelana jaya": ("Petaling Jaya", "Klang Valley"),
-    "subang jaya": ("Subang Jaya", "Klang Valley"),
-    "sunway": ("Subang Jaya", "Klang Valley"),
-    "bandar sunway": ("Subang Jaya", "Klang Valley"),
-    "usj": ("Subang Jaya", "Klang Valley"),
-    "shah alam": ("Shah Alam", "Klang Valley"),
-    "glenmarie": ("Shah Alam", "Klang Valley"),
-    "setia alam": ("Shah Alam", "Klang Valley"),
-    "cyberjaya": ("Cyberjaya", "Klang Valley"),
-    "putrajaya": ("Putrajaya", "Klang Valley"),
-    "puchong": ("Puchong", "Klang Valley"),
-    "seri kembangan": ("Seri Kembangan", "Klang Valley"),
-    "kajang": ("Kajang", "Klang Valley"),
-    "bangi": ("Bangi", "Klang Valley"),
-    "bandar baru bangi": ("Bangi", "Klang Valley"),
-    "klang": ("Klang", "Klang Valley"),
-    "port klang": ("Klang", "Klang Valley"),
-    "ampang": ("Ampang", "Klang Valley"),
-    "selayang": ("Selayang", "Klang Valley"),
-    "rawang": ("Rawang", "Klang Valley"),
-    "sepang": ("Sepang", "Klang Valley"),
-    "sungai buloh": ("Sungai Buloh", "Klang Valley"),
-    # Northern Region
-    "george town": ("George Town", "Northern"),
-    "georgetown": ("George Town", "Northern"),
-    "penang": ("George Town", "Northern"),
-    "pulau pinang": ("George Town", "Northern"),
-    "bayan lepas": ("Bayan Lepas", "Northern"),
-    "bayan baru": ("Bayan Lepas", "Northern"),
-    "butterworth": ("Butterworth", "Northern"),
-    "perai": ("Perai", "Northern"),
-    "prai": ("Perai", "Northern"),
-    "bukit mertajam": ("Bukit Mertajam", "Northern"),
-    "batu kawan": ("Batu Kawan", "Northern"),
-    "seberang perai": ("Seberang Perai", "Northern"),
-    "ipoh": ("Ipoh", "Northern"),
-    "taiping": ("Taiping", "Northern"),
-    "kulim": ("Kulim", "Northern"),
-    "alor setar": ("Alor Setar", "Northern"),
-    "sungai petani": ("Sungai Petani", "Northern"),
-    "kangar": ("Kangar", "Northern"),
-    # Southern Region
-    "johor bahru": ("Johor Bahru", "Southern"),
-    "jb": ("Johor Bahru", "Southern"),
-    "iskandar puteri": ("Iskandar Puteri", "Southern"),
-    "nusajaya": ("Iskandar Puteri", "Southern"),
-    "skudai": ("Johor Bahru", "Southern"),
-    "senai": ("Senai", "Southern"),
-    "pasir gudang": ("Pasir Gudang", "Southern"),
-    "kulai": ("Kulai", "Southern"),
-    "batu pahat": ("Batu Pahat", "Southern"),
-    "muar": ("Muar", "Southern"),
-    "kluang": ("Kluang", "Southern"),
-    "melaka": ("Melaka", "Southern"),
-    "malacca": ("Melaka", "Southern"),
-    "ayer keroh": ("Melaka", "Southern"),
-    "seremban": ("Seremban", "Southern"),
-    "nilai": ("Nilai", "Southern"),
-    # East Coast Region
-    "kuantan": ("Kuantan", "East Coast"),
-    "kota bharu": ("Kota Bharu", "East Coast"),
-    "kuala terengganu": ("Kuala Terengganu", "East Coast"),
-    "kemaman": ("Kemaman", "East Coast"),
-    # East Malaysia
-    "kota kinabalu": ("Kota Kinabalu", "East Malaysia"),
-    "sandakan": ("Sandakan", "East Malaysia"),
-    "tawau": ("Tawau", "East Malaysia"),
-    "kuching": ("Kuching", "East Malaysia"),
-    "miri": ("Miri", "East Malaysia"),
-    "sibu": ("Sibu", "East Malaysia"),
-    "bintulu": ("Bintulu", "East Malaysia"),
-    "labuan": ("Labuan", "East Malaysia"),
-    # Remote
-    "remote": ("Remote", "Remote"),
+# Known Malaysian cities and suburbs mapped to their Malaysian state or Federal Territory
+CITY_TO_STATE: dict[str, str] = {
+    # Kuala Lumpur (Federal Territory)
+    "kuala lumpur": "Kuala Lumpur",
+    "kuala lumpur city centre": "Kuala Lumpur",
+    "kl sentral": "Kuala Lumpur",
+    "klcc": "Kuala Lumpur",
+    "kl eco city": "Kuala Lumpur",
+    "bangsar": "Kuala Lumpur",
+    "bangsar south": "Kuala Lumpur",
+    "mid valley": "Kuala Lumpur",
+    "mid valley city": "Kuala Lumpur",
+    "bukit bintang": "Kuala Lumpur",
+    "mont kiara": "Kuala Lumpur",
+    "damansara heights": "Kuala Lumpur",
+    "kepong": "Kuala Lumpur",
+    "setapak": "Kuala Lumpur",
+    "wangsa maju": "Kuala Lumpur",
+    "bukit jalil": "Kuala Lumpur",
+    "cheras": "Kuala Lumpur",
+    "sentul": "Kuala Lumpur",
+    "sri petaling": "Kuala Lumpur",
+    "sungai besi": "Kuala Lumpur",
+    "setiawangsa": "Kuala Lumpur",
+    "taman desa": "Kuala Lumpur",
+    "taman wilayah": "Kuala Lumpur",
+    "taman tun dr ismail": "Kuala Lumpur",
+    "ttdi": "Kuala Lumpur",
+    "desa parkcity": "Kuala Lumpur",
+    "desaparkcity": "Kuala Lumpur",
+    "old klang road": "Kuala Lumpur",
+    "jalan ipoh": "Kuala Lumpur",
+    "tun razak exchange": "Kuala Lumpur",
+    "trx": "Kuala Lumpur",
+    "bandar malaysia": "Kuala Lumpur",
+    "kampung malaysia raya": "Kuala Lumpur",
+    # Putrajaya & Labuan (Federal Territories)
+    "putrajaya": "Putrajaya",
+    "labuan": "Labuan",
+    # Selangor
+    "petaling jaya": "Selangor",
+    "damansara": "Selangor",
+    "kota damansara": "Selangor",
+    "mutiara damansara": "Selangor",
+    "damansara perdana": "Selangor",
+    "damansara utama": "Selangor",
+    "damansara jaya": "Selangor",
+    "bandar utama": "Selangor",
+    "ara damansara": "Selangor",
+    "tropicana": "Selangor",
+    "kelana jaya": "Selangor",
+    "subang jaya": "Selangor",
+    "subang": "Selangor",
+    "sunway": "Selangor",
+    "bandar sunway": "Selangor",
+    "usj": "Selangor",
+    "putra heights": "Selangor",
+    "shah alam": "Selangor",
+    "glenmarie": "Selangor",
+    "setia alam": "Selangor",
+    "kota kemuning": "Selangor",
+    "bukit jelutong": "Selangor",
+    "cyberjaya": "Selangor",
+    "puchong": "Selangor",
+    "bandar puteri puchong": "Selangor",
+    "pulau meranti": "Selangor",
+    "seri kembangan": "Selangor",
+    "balakong": "Selangor",
+    "kajang": "Selangor",
+    "semenyih": "Selangor",
+    "bangi": "Selangor",
+    "bandar baru bangi": "Selangor",
+    "klang": "Selangor",
+    "port klang": "Selangor",
+    "bandar botanic": "Selangor",
+    "bukit tinggi": "Selangor",
+    "ampang": "Selangor",
+    "selayang": "Selangor",
+    "rawang": "Selangor",
+    "sepang": "Selangor",
+    "klia": "Selangor",
+    "sungai buloh": "Selangor",
+    "puncak alam": "Selangor",
+    # Penang
+    "george town": "Penang",
+    "bayan lepas": "Penang",
+    "bayan baru": "Penang",
+    "batu maung": "Penang",
+    "batu ferringhi": "Penang",
+    "gelugor": "Penang",
+    "tanjung tokong": "Penang",
+    "butterworth": "Penang",
+    "perai": "Penang",
+    "bukit mertajam": "Penang",
+    "batu kawan": "Penang",
+    "simpang ampat": "Penang",
+    "juru": "Penang",
+    "seberang perai": "Penang",
+    "taman pulau pinang": "Penang",
+    # Perak
+    "ipoh": "Perak",
+    "taiping": "Perak",
+    "seri manjung": "Perak",
+    "sitiawan": "Perak",
+    "kampar": "Perak",
+    "teluk intan": "Perak",
+    # Kedah
+    "kulim": "Kedah",
+    "kulim hi-tech park": "Kedah",
+    "alor setar": "Kedah",
+    "sungai petani": "Kedah",
+    "gurun": "Kedah",
+    "langkawi": "Kedah",
+    "jitra": "Kedah",
+    # Perlis
+    "kangar": "Perlis",
+    "arau": "Perlis",
+    # Johor
+    "johor bahru": "Johor",
+    "iskandar puteri": "Johor",
+    "nusajaya": "Johor",
+    "medini": "Johor",
+    "gelang patah": "Johor",
+    "skudai": "Johor",
+    "tebrau": "Johor",
+    "plentong": "Johor",
+    "mount austin": "Johor",
+    "senai": "Johor",
+    "pasir gudang": "Johor",
+    "tanjung langsat": "Johor",
+    "pengerang": "Johor",
+    "kulai": "Johor",
+    "sedenak": "Johor",
+    "kota tinggi": "Johor",
+    "pontian": "Johor",
+    "batu pahat": "Johor",
+    "bandar banang jaya": "Johor",
+    "muar": "Johor",
+    "tangkak": "Johor",
+    "kluang": "Johor",
+    "segamat": "Johor",
+    "mersing": "Johor",
+    # Melaka
+    "melaka": "Melaka",
+    "ayer keroh": "Melaka",
+    "alor gajah": "Melaka",
+    "jasin": "Melaka",
+    "batu berendam": "Melaka",
+    # Negeri Sembilan
+    "seremban": "Negeri Sembilan",
+    "nilai": "Negeri Sembilan",
+    "port dickson": "Negeri Sembilan",
+    "sendayan": "Negeri Sembilan",
+    "senawang": "Negeri Sembilan",
+    # Pahang
+    "kuantan": "Pahang",
+    "gebeng": "Pahang",
+    "temerloh": "Pahang",
+    "bentong": "Pahang",
+    # Kelantan
+    "kota bharu": "Kelantan",
+    "pengkalan chepa": "Kelantan",
+    # Terengganu
+    "kuala terengganu": "Terengganu",
+    "kemaman": "Terengganu",
+    "kerteh": "Terengganu",
+    "dungun": "Terengganu",
+    # Sabah
+    "kota kinabalu": "Sabah",
+    "penampang": "Sabah",
+    "sandakan": "Sabah",
+    "tawau": "Sabah",
+    "lahad datu": "Sabah",
+    # Sarawak
+    "kuching": "Sarawak",
+    "kota samarahan": "Sarawak",
+    "miri": "Sarawak",
+    "sibu": "Sarawak",
+    "bintulu": "Sarawak",
 }
 
-STATE_TO_REGION_GROUP: dict[str, str] = {
-    "Kuala Lumpur": "Klang Valley",
-    "Selangor": "Klang Valley",
-    "Putrajaya": "Klang Valley",
-    "Klang Valley": "Klang Valley",
-    "Penang": "Northern",
-    "Perak": "Northern",
-    "Kedah": "Northern",
-    "Perlis": "Northern",
-    "Johor": "Southern",
-    "Melaka": "Southern",
-    "Negeri Sembilan": "Southern",
-    "Pahang": "East Coast",
-    "Kelantan": "East Coast",
-    "Terengganu": "East Coast",
-    "Sabah": "East Malaysia",
-    "Sarawak": "East Malaysia",
-    "Labuan": "East Malaysia",
-    "Remote": "Remote",
-}
+# Country and broad region labels excluded from city/suburb or state outputs
+IGNORED_LOCATION_PARTS: frozenset[str] = frozenset(
+    {
+        "malaysia",
+        "my",
+        "msia",
+        "m'sia",
+        "klang valley",
+        "lembah klang",
+        "northern",
+        "northern region",
+        "southern",
+        "southern region",
+        "central",
+        "central region",
+        "east coast",
+        "east coast region",
+        "east malaysia",
+        "west malaysia",
+        "peninsular malaysia",
+        "borneo",
+        "nationwide",
+        "all states",
+    }
+)
 
 BOILERPLATE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?i)show\s+(?:more|less)"),
@@ -982,6 +539,297 @@ BOILERPLATE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?i)your\s+application\s+will\s+include\s+the\s+following\s+questions:?.*$", re.DOTALL),
     re.compile(r"(?i)be\s+careful\s+don'?t\s+provide\s+your\s+bank\s+or\s+credit\s+card\s+details.*$", re.DOTALL),
 )
+
+# Extra regional, country, and Malaysian locality terms stripped from job titles
+TITLE_EXTRA_LOCATIONS: frozenset[str] = frozenset(
+    {
+        "malaysia",
+        "msia",
+        "m'sia",
+        "west malaysia",
+        "east malaysia",
+        "peninsular malaysia",
+        "nationwide",
+        "all states",
+        "asia",
+        "apac",
+        "asia pacific",
+        "asia-pacific",
+        "sea",
+        "s.e.a",
+        "s.e.a.",
+        "southeast asia",
+        "south east asia",
+        "asean",
+        "emea",
+        "singapore",
+        "sg",
+        "indonesia",
+        "thailand",
+        "vietnam",
+        "philippines",
+        "india",
+        "china",
+        "hong kong",
+        "hk",
+        "taiwan",
+        "japan",
+        "korea",
+        "south korea",
+        "australia",
+        "brunei",
+        "myanmar",
+        "cambodia",
+        "laos",
+        "greater kuala lumpur",
+        "greater kl",
+        "greater johor bahru",
+        "greater jb",
+        "greater penang",
+        "johore",
+        "johor baharu",
+        "penang island",
+        "mainland penang",
+        "kv",
+        "subang",
+        "damansara perdana",
+        "damansara utama",
+        "damansara jaya",
+        "ttdi",
+        "taman tun dr ismail",
+        "desaparkcity",
+        "desa parkcity",
+        "tropicana",
+        "sri petaling",
+        "old klang road",
+        "jalan ipoh",
+        "klia",
+        "sendayan",
+        "senawang",
+        "gelugor",
+        "tanjung tokong",
+        "simpang ampat",
+        "kulim hi-tech",
+        "kulim hi-tech park",
+        "gelang patah",
+        "tebrau",
+        "plentong",
+        "mount austin",
+        "medini",
+        "pengerang",
+        "gebeng",
+        "kk",
+        "langkawi",
+        "sungai besi",
+        "setiawangsa",
+        "bandar botanic",
+        "bukit tinggi",
+        "kota kemuning",
+        "bukit jelutong",
+        "putra heights",
+        "balakong",
+        "semenyih",
+        "kl eco city",
+        "trx",
+        "tun razak exchange",
+        "midvalley",
+        "klang valley",
+        "lembah klang",
+        "northern region",
+        "southern region",
+        "central region",
+        "east coast region",
+        "w.p.",
+        "wp",
+        "wilayah persekutuan",
+        "federal territory",
+    }
+)
+
+TITLE_LOCATION_TERMS: frozenset[str] = frozenset(
+    (set(STATE_ALIASES) | set(CITY_ALIASES) | set(CITY_TO_STATE) | set(TITLE_EXTRA_LOCATIONS))
+    - {"remote"}
+)
+
+TITLE_WORK_ARRANGEMENT_TERMS: frozenset[str] = frozenset(
+    {
+        "remote",
+        "fully remote",
+        "100% remote",
+        "remote working",
+        "remote work",
+        "hybrid",
+        "hybrid working",
+        "hybrid work",
+        "hybrid arrangement",
+        "wfh",
+        "work from home",
+        "working from home",
+        "home-based",
+        "home based",
+        "on-site",
+        "onsite",
+        "on site",
+        "wfo",
+        "work from office",
+    }
+)
+
+TITLE_URGENCY_TERMS: frozenset[str] = frozenset(
+    {
+        "urgent",
+        "urgently",
+        "asap",
+        "immediate",
+        "hiring",
+        "hot job",
+        "hot",
+        "new",
+        "urgent!",
+        "hiring!",
+        "asap!",
+    }
+)
+
+TITLE_ROLE_HINT_WORDS: frozenset[str] = frozenset(
+    {
+        "engineer",
+        "developer",
+        "manager",
+        "director",
+        "analyst",
+        "specialist",
+        "architect",
+        "technician",
+        "consultant",
+        "lead",
+        "leader",
+        "officer",
+        "executive",
+        "administrator",
+        "admin",
+        "coordinator",
+        "supervisor",
+        "support",
+        "designer",
+        "scientist",
+        "tester",
+        "programmer",
+        "operator",
+        "head",
+        "chief",
+        "cto",
+        "cio",
+        "ciso",
+        "svp",
+        "vp",
+        "intern",
+        "trainee",
+        "teacher",
+        "instructor",
+        "lecturer",
+        "associate",
+        "assistant",
+        "staff",
+    }
+)
+
+TITLE_PRESERVED_ACRONYMS: frozenset[str] = frozenset(
+    {
+        "IT", "ICT", "AI", "ML", "NLP", "LLM", "SAP", "ERP", "CRM", "BI", "ETL", "DBA",
+        "SQL", "NOSQL", "AWS", "GCP", "API", "SDK", "CI", "CD", "QA", "QC", "SDET",
+        "UI", "UX", "SRE", "SOC", "NOC", "GRC", "IAM", "PAM", "SIEM", "VAPT",
+        "CISO", "CTO", "CIO", "CEO", "CFO", "COO", "VP", "SVP", "EVP", "AVP", "GM", "MD",
+        "AM", "PM", "BA", "SA", "HR", "HRIS", "ITSM", "ITIL", "ELV", "BMS", "CCTV", "OT",
+        "IOT", "DC", "IDC", "PC", "MIS", "FCT", "PCB", "SMT", "CNC", "PLC", "SCADA",
+        "CAD", "CAM", "BIM", "RF", "LTE", "LAN", "WAN", "VPN", "DNS", "TCP", "IP", "VOIP",
+        "OS", "VM", "VDI", "SAN", "NAS", "HPC", "GPU", "CPU", "FPGA", "ASIC",
+        "APAC", "EMEA", "ASEAN", "MNC", "SME", "B2B", "B2C", "M365", "O365", "AD",
+        "PHP", "HTML", "CSS", "JS", "TS", "NET", "II", "III", "IV", "VI", "PE", "STEM",
+    }
+)
+
+TITLE_LOWER_WORDS: frozenset[str] = frozenset(
+    {"of", "and", "or", "for", "in", "on", "to", "at", "by", "the", "a", "an", "with", "as"}
+)
+
+TITLE_CJK_SPAN_RE = re.compile(
+    r"[\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af]+"
+    r"(?:\s*[&/|,·•\-–—]\s*[\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af]+)*"
+)
+
+_TITLE_SALARY_PREFIX = (
+    r"(?:(?:monthly|annual|yearly|basic|gross|nett|starting|competitive|attractive)\s+)?"
+    r"(?:(?:salary|pay|package|remuneration)\s*[:\-–—]?\s*)?"
+    r"(?:(?:up\s+to|from|starting\s+(?:from|at)|min(?:imum)?|max(?:imum)?|approx\.?|around|~|>=|<=)\s*)?"
+)
+_TITLE_SALARY_PERIOD = (
+    r"(?:\s*(?:per\s+|/\s*)?(?:month|mth|mo|year|yr|annum|annually|monthly|hour|hr|day|week|wk|p\.a\.|pa)\b)?"
+)
+_TITLE_SALARY_SUFFIX = (
+    r"(?:\s*(?:\+\s*(?:allowances?|commissions?|bonus(?:es)?|benefits|epf|socso)|\+|basic|gross|nett|nego(?:tiable)?))*"
+)
+
+TITLE_SALARY_RANGE_RE = re.compile(
+    r"(?i)"
+    + _TITLE_SALARY_PREFIX
+    + r"(?:RM|MYR|SGD|USD|S\$|US\$|\$)\s*"
+    + r"(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(?:k\b)?\s*"
+    + r"(?:-|–|—|~|to)\s*"
+    + r"(?:RM|MYR|SGD|USD|S\$|US\$|\$)?\s*"
+    + r"(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(?:k\b)?"
+    + _TITLE_SALARY_PERIOD
+    + _TITLE_SALARY_SUFFIX
+)
+
+TITLE_SALARY_SINGLE_RE = re.compile(
+    r"(?i)"
+    + _TITLE_SALARY_PREFIX
+    + r"(?:RM|MYR|SGD|USD|S\$|US\$|\$)\s*"
+    + r"(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?\s*k\b|\d{3,}(?:\.\d+)?)"
+    + _TITLE_SALARY_PERIOD
+    + _TITLE_SALARY_SUFFIX
+)
+
+TITLE_SALARY_POST_CURRENCY_RE = re.compile(
+    r"(?i)"
+    + _TITLE_SALARY_PREFIX
+    + r"(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?\s*k|\d{3,}(?:\.\d+)?)"
+    + r"(?:\s*(?:-|–|—|~|to)\s*(?:\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?\s*k|\d{3,}(?:\.\d+)?))?"
+    + r"\s*(?:RM|MYR|SGD|USD)\b"
+    + _TITLE_SALARY_PERIOD
+    + _TITLE_SALARY_SUFFIX
+)
+
+TITLE_PERK_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"\b(?:fresh\s+grad(?:s|uate|uates)?|new\s+grad(?:s|uate|uates)?|graduates?|entry[- ]?level|beginners?)\s+(?:are\s+)?(?:welcome[d]?|encouraged(?:\s+to\s+apply)?|may\s+apply|can\s+apply|invited(?:\s+to\s+apply)?|ok)\b",
+        r"\b(?:welcome[d]?|open\s+(?:to|for)|suitable\s+for)\s+(?:fresh\s+grad(?:s|uate|uates)?|new\s+grad(?:s|uate|uates)?|graduates?)\b",
+        r"\b(?:full\s+|paid\s+|comprehensive\s+|free\s+|on[- ]the[- ]job\s+)?training\s+(?:will\s+be\s+)?(?:provided|available|given|included)\b",
+        r"\bpaid\s+training\b",
+        r"\b(?:no|without)\s+(?:prior\s+)?experience\s+(?:required|needed|necessary)\b",
+        r"\bwith\s+or\s+without\s+experience\b",
+        r"\b(?:urgent(?:ly)?\s+(?:hiring|needed|required|vacancy|vacancies|recruitment)|hiring\s+now|now\s+hiring|we(?:'re|\s+are)\s+hiring|immediate\s+(?:hiring|start|vacancy|vacancies|joining)|(?:can\s+)?start\s+immediately|fast\s+interview|walk[- ]in\s+interview)\b",
+        r"\b\d+\s*(?:\+\s*)?(?:vacancies|positions|headcounts?|openings?|pax)\b",
+        r"\b(?:multiple|many|several)\s+(?:vacancies|positions|headcounts?|openings?)\b",
+        r"\b(?:attractive|competitive|high|good|lucrative|generous|excellent)\s+(?:salary|pay|package|remuneration|benefits|commission|bonus(?:es)?|allowance(?:s)?)\b",
+        r"\b(?:uncapped|high)\s+commission\b",
+        r"\b(?:performance|annual|sign[- ]?on|joining|contract\s+completion|guaranteed)\s+bonus(?:es)?\b",
+        r"\b(?:transport|meal|food|shift|housing|parking|travel|phone|mobile|medical|petrol|fuel|night\s+shift|standby|on[- ]call|car|outstation)\s+allowance(?:s)?(?:\s+provided)?\b",
+        r"\b(?:allowance|benefits|accommodation|hostel|shuttle|transport|laptop|equipment|meals?|lunch|parking)\s+provided\b",
+        r"\bfree\s+(?:parking|meals?|lunch|accommodation|hostel|shuttle|transport|gym)\b",
+        r"\b(?:medical|dental|optical|insurance)\s+(?:benefits|coverage|claim)\b",
+        r"\bepf\s*(?:&|and|\+|/)\s*socso(?:\s*(?:&|and|\+|/)\s*eis)?\b",
+        r"\b(?:visa\s+sponsorship|relocation\s+(?:provided|assistance|package|support))\b",
+        r"\b(?:near|next\s+to|walking\s+distance\s+to)\s+(?:lrt|mrt|ktm|monorail|public\s+transport)(?:\s+station)?\b",
+        r"\b5[- ]?days?\s+work(?:ing)?(?:\s+week)?\b",
+        r"\bmon(?:day)?\s*(?:-|–|—|to)\s*fri(?:day)?\b",
+        r"\b(?:normal\s+working\s+hours|office\s+hours|no\s+shift|flexible\s+(?:working\s+)?hours|flexi[- ]?hours|work[- ]?life\s+balance|career\s+(?:growth|progression|advancement))\b",
+        r"\b(?:high\s+basic|basic\s*\+\s*(?:commission|allowance|bonus))\b",
+    )
+)
+
 
 
 # ---------------------------------------------------------------------------
@@ -1196,6 +1044,302 @@ class SkillExtractor:
 # ---------------------------------------------------------------------------
 
 
+def _clean_title_edges(text: str) -> str:
+    text = normalize_whitespace(text)
+    text = re.sub(r"^[\s\-–—|,/:;•·~+*!@]+", "", text)
+    text = re.sub(r"[\s\-–—|,/:;•·~+*!@]+$", "", text)
+    return normalize_whitespace(text)
+
+
+def _strip_title_salary_and_perks(text: str) -> str:
+    text = TITLE_SALARY_RANGE_RE.sub(" ", text)
+    text = TITLE_SALARY_SINGLE_RE.sub(" ", text)
+    text = TITLE_SALARY_POST_CURRENCY_RE.sub(" ", text)
+    for pattern in TITLE_PERK_PATTERNS:
+        text = pattern.sub(" ", text)
+    return normalize_whitespace(text)
+
+
+def _is_title_location_phrase(text: str) -> bool:
+    cleaned = _clean_title_edges(text)
+    if not cleaned:
+        return False
+
+    explicit_based = False
+    prefix_match = re.match(
+        r"(?i)^(?:(?:work\s+)?location\s*[:\-]?\s*|(?:based|located|stationed)\s+(?:in|at|@)?\s*|(?:in|at|@|for)\s+)(.+)$",
+        cleaned,
+    )
+    if prefix_match:
+        prefix = cleaned[: prefix_match.start(1)].lower()
+        if any(tok in prefix for tok in ("based", "located", "stationed", "location")):
+            explicit_based = True
+        cleaned = _clean_title_edges(prefix_match.group(1))
+
+    if re.search(r"(?i)(?:\s+|-)based$", cleaned):
+        cleaned = re.sub(r"(?i)(?:\s+|-)based$", "", cleaned).strip()
+        # Require a known locality before "-based" so phrases like "cloud-based" are preserved.
+        explicit_based = False
+
+    cleaned = re.sub(r"(?i)\s+(?:branch|office|site|hub)$", "", cleaned).strip()
+    if not cleaned:
+        return False
+
+    parts = [
+        _clean_title_edges(part)
+        for part in re.split(
+            r"(?i)\s*(?:,|/|\||&|\+|;|•|–|—|\band\b|\bdan\b|\bor\b|\batau\b)\s*",
+            cleaned,
+        )
+    ]
+    parts = [part for part in parts if part]
+    if not parts:
+        return False
+
+    all_known = True
+    for part in parts:
+        lower = part.lower()
+        if lower in TITLE_LOCATION_TERMS or part == "MY":
+            continue
+        if "-" in part and all(
+            sub.strip().lower() in TITLE_LOCATION_TERMS or sub.strip() == "MY"
+            for sub in part.split("-")
+            if sub.strip()
+        ):
+            continue
+        all_known = False
+        break
+
+    if all_known:
+        return True
+
+    if explicit_based:
+        words = re.findall(r"[A-Za-z]+", cleaned)
+        if 1 <= len(words) <= 5 and not any(w.lower() in TITLE_ROLE_HINT_WORDS for w in words):
+            return True
+
+    return False
+
+
+def _is_unwanted_title_segment(text: str) -> bool:
+    cleaned = _clean_title_edges(text)
+    if not cleaned:
+        return True
+
+    lower = cleaned.lower()
+    if lower in TITLE_WORK_ARRANGEMENT_TERMS or lower in TITLE_URGENCY_TERMS:
+        return True
+    if _is_title_location_phrase(cleaned):
+        return True
+
+    after_sp = _clean_title_edges(_strip_title_salary_and_perks(cleaned))
+    if not after_sp:
+        return True
+    if after_sp != cleaned:
+        return _is_unwanted_title_segment(after_sp)
+
+    subparts = [
+        _clean_title_edges(part)
+        for part in re.split(r"(?i)\s*(?:\||/|;|•|–|—|,|\band\b|\bdan\b|&|\+)\s*", cleaned)
+    ]
+    subparts = [part for part in subparts if part]
+    if len(subparts) > 1 and all(_is_unwanted_title_segment(part) for part in subparts):
+        return True
+    return False
+
+
+def _clean_title_bracket_inner(inner: str) -> str:
+    original = normalize_whitespace(inner)
+    if not original or _is_unwanted_title_segment(original):
+        return ""
+
+    cleaned = _strip_title_salary_and_perks(original)
+    based_match = re.search(
+        r"(?i)\b(?:based|located|stationed)\s+(?:in|at|@)?\s*[^()\[\]{}]+$",
+        cleaned,
+    )
+    if based_match and _is_title_location_phrase(based_match.group(0)):
+        cleaned = cleaned[: based_match.start()]
+
+    in_loc_match = re.search(r"(?i)\b(?:in|at|@)\s+([^()\[\]{}]+)$", cleaned)
+    if in_loc_match and _is_title_location_phrase(in_loc_match.group(1)):
+        cleaned = cleaned[: in_loc_match.start()]
+
+    cleaned = _clean_title_edges(cleaned)
+    if not cleaned or _is_unwanted_title_segment(cleaned):
+        return ""
+
+    tokens = re.split(r"(\s*(?:\||/|;|•|–|—|,)\s*)", cleaned)
+    kept: list[tuple[str, str]] = []
+    dropped_any = False
+    pending_sep = ""
+    for tok in tokens:
+        if re.fullmatch(r"\s*(?:\||/|;|•|–|—|,)\s*", tok):
+            pending_sep = tok
+            continue
+        part = _clean_title_edges(tok)
+        if part and not _is_unwanted_title_segment(part):
+            kept.append((pending_sep, part))
+        elif part:
+            dropped_any = True
+        pending_sep = ""
+
+    if not kept:
+        return ""
+    if not dropped_any:
+        return cleaned
+
+    rebuilt = kept[0][1]
+    for sep, part in kept[1:]:
+        sep_clean = sep.strip()
+        if sep_clean == ",":
+            rebuilt += ", " + part
+        elif sep_clean == "/" and not (sep.startswith(" ") or sep.endswith(" ")):
+            rebuilt += "/" + part
+        else:
+            rebuilt += f" {sep_clean} " + part
+    return _clean_title_edges(rebuilt)
+
+
+def _title_case_all_caps(text: str) -> str:
+    letters = [ch for ch in text if ch.isalpha()]
+    if not letters or text != text.upper():
+        return text
+
+    parts = re.split(r"([A-Za-z0-9]+(?:'[A-Za-z]+)?)", text)
+    first_word = True
+    after_major_sep = False
+    out: list[str] = []
+    for part in parts:
+        if not part:
+            continue
+        if re.fullmatch(r"[A-Za-z0-9]+(?:'[A-Za-z]+)?", part):
+            upper = part.upper()
+            lower = part.lower()
+            if upper in TITLE_PRESERVED_ACRONYMS:
+                out.append(upper)
+            elif not first_word and not after_major_sep and lower in TITLE_LOWER_WORDS:
+                out.append(lower)
+            else:
+                out.append(lower.capitalize())
+            first_word = False
+            after_major_sep = False
+        else:
+            out.append(part)
+            if any(ch in part for ch in "-–—|:/("):
+                after_major_sep = True
+    return "".join(out)
+
+
+def normalize_job_title(title: str | None) -> str:
+    """Clean noisy salary, location, perk, and formatting artifacts from a job title."""
+    raw = normalize_whitespace(html.unescape(title)) if title else ""
+    if not raw:
+        return ""
+
+    text = raw
+
+    # Strip CJK/non-Latin translated tags when an English/Latin title is present
+    if re.search(r"[A-Za-z]", text):
+        text = TITLE_CJK_SPAN_RE.sub(" ", text)
+
+    def _replace_bracket(match: re.Match[str]) -> str:
+        open_ch, inner, close_ch = match.group(1), match.group(2), match.group(3)
+        cleaned_inner = _clean_title_bracket_inner(inner)
+        if not cleaned_inner:
+            return " "
+        if open_ch == "(" and cleaned_inner.lower() in {"s", "es"}:
+            return f"{open_ch}{cleaned_inner}{close_ch}"
+        return f" {open_ch}{cleaned_inner}{close_ch} "
+
+    for _ in range(3):
+        updated = re.sub(r"(\()([^()]*?)(\))", _replace_bracket, text)
+        updated = re.sub(r"(\[)([^\[\]]*?)(\])", _replace_bracket, updated)
+        updated = re.sub(r"(\{)([^{}]*?)(\})", _replace_bracket, updated)
+        if updated == text:
+            break
+        text = updated
+
+    # Strip leading requisition / internal job-grade prefixes like "11 - " or "REQ-123:"
+    req_match = re.match(
+        r"^\s*(?:#?\d{1,6}|(?:REQ|JR|JOB)[- ]?\d+)\s*[-–—|:]\s+(.+)$",
+        text,
+        re.IGNORECASE,
+    )
+    if req_match and req_match.group(1).strip():
+        text = req_match.group(1)
+
+    text = _strip_title_salary_and_perks(text)
+
+    # Strip leading/trailing "<known location>-based" modifiers (e.g. "KL-based Software Engineer")
+    lead_based = re.match(r"(?i)^([A-Za-z.\s']+?)[-\s]+based\b\s+(.+)$", text)
+    if lead_based and _is_title_location_phrase(lead_based.group(1)):
+        text = lead_based.group(2)
+
+    if "|" in text:
+        kept_pipes = [
+            part
+            for part in (_clean_title_edges(seg) for seg in text.split("|"))
+            if part and not _is_unwanted_title_segment(part)
+        ]
+        if kept_pipes:
+            text = " | ".join(kept_pipes)
+
+    for _ in range(5):
+        changed = False
+        based_tail = re.search(
+            r"(?i)(?:\s*[-–—|,/:;•]\s*|\s+)((?:based|located|stationed)\s+(?:in|at|@)?\s*.+)$",
+            text,
+        )
+        if based_tail and _is_title_location_phrase(based_tail.group(1)):
+            candidate = _clean_title_edges(text[: based_tail.start()])
+            if candidate:
+                text = candidate
+                changed = True
+                continue
+
+        delims = list(re.finditer(r"(?:\s*[-–—|,/:;•@]\s*|\s+(?:in|at|@)\s+)", text))
+        for dm in delims:
+            if dm.start() == 0:
+                continue
+            if dm.group(0) == "-" and re.search(
+                r"(?i)\b(?:non|ex|pan|trans|co|re|pre|post|sub)$",
+                text[: dm.start()],
+            ):
+                continue
+            tail = text[dm.end() :]
+            if _is_unwanted_title_segment(tail):
+                candidate = _clean_title_edges(text[: dm.start()])
+                if candidate:
+                    text = candidate
+                    changed = True
+                    break
+        if changed:
+            continue
+
+        for dm in reversed(delims):
+            if dm.end() >= len(text):
+                continue
+            head = text[: dm.start()]
+            if _is_unwanted_title_segment(head):
+                candidate = _clean_title_edges(text[dm.end() :])
+                if candidate:
+                    text = candidate
+                    changed = True
+                    break
+        if not changed:
+            break
+
+    text = re.sub(r"\(\s*\)|\[\s*\]|\{\s*\}", " ", text)
+    text = re.sub(r"([A-Za-z0-9])\((?!e?s\))", r"\1 (", text)
+    text = re.sub(r"\)([A-Za-z0-9])", r") \1", text)
+    text = re.sub(r"\s+([,.;:])", r"\1", text)
+    text = _clean_title_edges(text)
+    text = _title_case_all_caps(text)
+
+    return text or raw
+
+
 def map_role_category(
     title: str | None,
     payload: dict[str, Any],
@@ -1392,57 +1536,262 @@ def normalize_employment_type(
     return "Full-time"
 
 
+_LOCATION_ARRANGEMENT_PAREN_RE = re.compile(
+    r"\(\s*(?:on[- ]?site|hybrid|remote|work\s+from\s+home|wfh|wfo)\s*\)",
+    re.IGNORECASE,
+)
+_GENERIC_LOCALITY_PREFIXES: frozenset[str] = frozenset(
+    {
+        "taman",
+        "bandar",
+        "kampung",
+        "kg",
+        "jalan",
+        "jln",
+        "bukit",
+        "sungai",
+        "sg",
+        "pulau",
+        "kota",
+        "seri",
+        "sri",
+        "lembah",
+        "medan",
+        "desa",
+        "persiaran",
+        "lebuh",
+    }
+)
+_SORTED_STATE_SUFFIX_ALIASES: tuple[tuple[str, str], ...] = tuple(
+    sorted(
+        ((alias, canonical) for alias, canonical in STATE_ALIASES.items() if len(alias) >= 4),
+        key=lambda item: len(item[0]),
+        reverse=True,
+    )
+)
+
+
+def _strip_location_noise(raw: str | None) -> str:
+    text = normalize_whitespace(raw)
+    if not text:
+        return ""
+    text = _LOCATION_ARRANGEMENT_PAREN_RE.sub(" ", text)
+    return normalize_whitespace(text).strip(" ,/|•-–—")
+
+
+def _normalize_malaysian_state(raw: str | None) -> str | None:
+    cleaned = _strip_location_noise(raw)
+    if not cleaned:
+        return None
+    lower = cleaned.lower()
+    if lower in STATE_ALIASES:
+        return STATE_ALIASES[lower]
+
+    stripped = re.sub(r"^(?:state\s+of|negeri)\s+", "", lower).strip()
+    if stripped in STATE_ALIASES:
+        return STATE_ALIASES[stripped]
+
+    if "federal territory" in lower or "wilayah persekutuan" in lower or re.search(r"\bw\.?p\.?\b", lower):
+        if "kuala lumpur" in lower:
+            return "Kuala Lumpur"
+        if "putrajaya" in lower:
+            return "Putrajaya"
+        if "labuan" in lower:
+            return "Labuan"
+
+    return None
+
+
+def _normalize_city_or_suburb(raw: str | None) -> str:
+    cleaned = _strip_location_noise(raw)
+    if not cleaned:
+        return ""
+    cleaned = re.sub(r"(?i)^(?:greater|daerah)\s+", "", cleaned).strip()
+    cleaned = re.sub(r"(?i)\s+(?:metropolitan\s+area|metro\s+area|district)$", "", cleaned).strip()
+    cleaned = normalize_whitespace(cleaned)
+    if not cleaned:
+        return ""
+    lower = cleaned.lower()
+    if lower in CITY_ALIASES:
+        return CITY_ALIASES[lower]
+    return cleaned
+
+
+def _is_non_city_state_only(name: str) -> bool:
+    """Return True if name is a state name that is not itself a city/federal territory."""
+    state = _normalize_malaysian_state(name)
+    if state is None:
+        return False
+    if state in FEDERAL_TERRITORIES or state == "Melaka":
+        return False
+    return name.lower() not in CITY_TO_STATE
+
+
+def _parse_location_text(raw_text: str | None) -> tuple[str | None, str | None]:
+    """Extract (city/suburb, Malaysian state/federal territory) from a portal location string."""
+    cleaned_text = _strip_location_noise(raw_text)
+    if not cleaned_text:
+        return None, None
+
+    raw_parts = [
+        normalize_whitespace(part)
+        for part in re.split(r"[,/|•]|\s+[-–—]\s+", cleaned_text)
+    ]
+    parts = [
+        part
+        for part in raw_parts
+        if part and part.lower() not in IGNORED_LOCATION_PARTS and part.lower() != "remote"
+    ]
+    if not parts:
+        return None, None
+
+    if len(parts) >= 2:
+        state_idx: int | None = None
+        resolved_state: str | None = None
+        for idx in range(len(parts) - 1, -1, -1):
+            st = _normalize_malaysian_state(parts[idx])
+            if st is not None:
+                state_idx = idx
+                resolved_state = st
+                break
+
+        if resolved_state is not None and state_idx is not None:
+            other_parts = parts[:state_idx] + parts[state_idx + 1 :]
+            for candidate_raw in other_parts:
+                candidate_city = _normalize_city_or_suburb(candidate_raw)
+                if (
+                    not candidate_city
+                    or candidate_city.lower() in IGNORED_LOCATION_PARTS
+                    or candidate_city.lower() == "remote"
+                ):
+                    continue
+                if _is_non_city_state_only(candidate_city):
+                    continue
+                return candidate_city, resolved_state
+
+            if resolved_state in FEDERAL_TERRITORIES:
+                return resolved_state, resolved_state
+            return None, resolved_state
+
+        city_only = _normalize_city_or_suburb(parts[0])
+        if city_only and city_only.lower() not in IGNORED_LOCATION_PARTS:
+            return city_only, CITY_TO_STATE.get(city_only.lower())
+        return None, None
+
+    single_raw = parts[0]
+    direct_state = _normalize_malaysian_state(single_raw)
+    if direct_state is not None:
+        if direct_state in FEDERAL_TERRITORIES:
+            return direct_state, direct_state
+        return None, direct_state
+
+    single_clean = _normalize_city_or_suburb(single_raw)
+    if not single_clean or single_clean.lower() in IGNORED_LOCATION_PARTS or single_clean.lower() == "remote":
+        return None, None
+
+    inferred_state = CITY_TO_STATE.get(single_clean.lower())
+    if inferred_state is not None:
+        return single_clean, inferred_state
+
+    cleaned_as_state = _normalize_malaysian_state(single_clean)
+    if cleaned_as_state is not None:
+        if cleaned_as_state in FEDERAL_TERRITORIES:
+            return cleaned_as_state, cleaned_as_state
+        return None, cleaned_as_state
+
+    # Handle unseparated "<city/suburb> <state>" strings without splitting compound place names
+    for alias, canonical_state in _SORTED_STATE_SUFFIX_ALIASES:
+        suffix_match = re.search(rf"\s+{re.escape(alias)}$", single_clean, re.IGNORECASE)
+        if suffix_match:
+            prefix_city = _normalize_city_or_suburb(single_clean[: suffix_match.start()])
+            if (
+                prefix_city
+                and prefix_city.lower() not in IGNORED_LOCATION_PARTS
+                and prefix_city.lower() not in _GENERIC_LOCALITY_PREFIXES
+                and not _is_non_city_state_only(prefix_city)
+            ):
+                return prefix_city, canonical_state
+
+    return single_clean, None
+
+
 def normalize_location(payload: dict[str, Any]) -> tuple[str, str]:
-    """Map raw portal location metadata to canonical (city, region_group) for LOCATIONS."""
+    """Map portal location metadata to (city/suburb, Malaysian state/federal territory)."""
+    city: str | None = None
+    state: str | None = None
+
+    # 1. JobStreet structured location: gfj_location.suburb and gfj_location.state
+    gfj = payload.get("gfj_location") if isinstance(payload.get("gfj_location"), dict) else {}
+    if gfj:
+        gfj_state_raw = gfj.get("state")
+        if gfj_state_raw is not None:
+            state = _normalize_malaysian_state(str(gfj_state_raw))
+
+        gfj_suburb_raw = gfj.get("suburb")
+        if gfj_suburb_raw is not None:
+            suburb_clean = _normalize_city_or_suburb(str(gfj_suburb_raw))
+            if (
+                suburb_clean
+                and suburb_clean.lower() not in IGNORED_LOCATION_PARTS
+                and suburb_clean.lower() != "remote"
+            ):
+                if _is_non_city_state_only(suburb_clean):
+                    state = state or _normalize_malaysian_state(suburb_clean)
+                else:
+                    city = suburb_clean
+                    if state is None:
+                        state = CITY_TO_STATE.get(city.lower())
+
+        if city and state:
+            return city[:60], state[:60]
+
+    # 2. LinkedIn criteria.location (with fallback to top-level location when needed)
+    criteria = payload.get("criteria") if isinstance(payload.get("criteria"), dict) else {}
+    criteria_location = ""
+    for key, val in criteria.items():
+        if isinstance(key, str) and key.strip().lower() == "location" and val:
+            criteria_location = normalize_whitespace(str(val))
+            break
+
+    top_location = normalize_whitespace(str(payload.get("location") or ""))
+
+    for loc_text in (criteria_location, top_location):
+        if not loc_text:
+            continue
+        parsed_city, parsed_state = _parse_location_text(loc_text)
+        if city is None and parsed_city:
+            city = parsed_city
+        if state is None and parsed_state:
+            state = parsed_state
+        if city and state:
+            return city[:60], state[:60]
+
+    if city and not state:
+        state = CITY_TO_STATE.get(city.lower())
+        if state is None:
+            ft_state = _normalize_malaysian_state(city)
+            if ft_state in FEDERAL_TERRITORIES:
+                city, state = ft_state, ft_state
+
+    if state and not city:
+        city = state if state in FEDERAL_TERRITORIES else "Unknown"
+
+    if city and state:
+        return city[:60], state[:60]
+
+    if city:
+        return city[:60], "Unknown"
+
     work_arrangements = payload.get("work_arrangements") or []
     arrangements_text = " ".join(str(x).lower() for x in work_arrangements)
-
-    gfj = payload.get("gfj_location") if isinstance(payload.get("gfj_location"), dict) else {}
-    raw_location = normalize_whitespace(payload.get("location"))
-
-    candidates: list[str] = []
-    for key in ("suburb", "region", "state"):
-        val = normalize_whitespace(gfj.get(key))
-        if val:
-            candidates.append(val)
-
-    if raw_location:
-        for part in re.split(r"[,/|•-]", raw_location):
-            cleaned = normalize_whitespace(part)
-            if cleaned and cleaned.lower() != "malaysia":
-                candidates.append(cleaned)
-
-    # First check exact city/suburb lookup
-    for candidate in candidates:
-        lower = candidate.lower()
-        if lower in CITY_TO_LOCATION:
-            city, region = CITY_TO_LOCATION[lower]
-            return city[:60], region[:60]
-
-    # Substring check against known Malaysian cities
-    full_loc_lower = " ".join(candidates).lower()
-    for city_key, (city, region) in CITY_TO_LOCATION.items():
-        if len(city_key) >= 4 and re.search(rf"\b{re.escape(city_key)}\b", full_loc_lower):
-            return city[:60], region[:60]
-
-    # Check state aliases and map to region group
-    for candidate in candidates:
-        lower = candidate.lower()
-        if lower in STATE_ALIASES:
-            canonical_state = STATE_ALIASES[lower]
-            region = STATE_TO_REGION_GROUP.get(canonical_state, canonical_state)
-            city = canonical_state if canonical_state in ("Kuala Lumpur", "Putrajaya", "Labuan", "Remote") else "Unknown"
-            return city[:60], region[:60]
-
-    if "remote" in arrangements_text or "remote" in raw_location.lower():
+    crit_arrangement = str(
+        criteria.get("Work arrangement") or criteria.get("work_arrangement") or ""
+    ).lower()
+    combined_raw = f"{criteria_location} {top_location} {arrangements_text} {crit_arrangement}".lower()
+    if "remote" in combined_raw:
         return "Remote", "Remote"
 
-    if candidates:
-        fallback_city = candidates[0][:60]
-        fallback_state = candidates[1][:60] if len(candidates) > 1 else "Malaysia"
-        return fallback_city, fallback_state
-
-    return "Unknown", "Malaysia"
+    return "Unknown", "Unknown"
 
 
 def parse_posted_date(
@@ -1512,9 +1861,142 @@ def determine_is_active(payload: dict[str, Any], scraped_at: datetime | None) ->
     return True
 
 
+_COMPANY_HTML_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r'<a[^>]*class="[^"]*topcard__org-name-link[^"]*"[^>]*>(.*?)</a>',
+        re.IGNORECASE | re.DOTALL,
+    ),
+    re.compile(
+        r'<span[^>]*class="topcard__flavor"[^>]*>(.*?)</span>',
+        re.IGNORECASE | re.DOTALL,
+    ),
+    re.compile(
+        r"Join to apply for the\s+<strong>.*?</strong>\s+role at\s+<strong>(.*?)</strong>",
+        re.IGNORECASE | re.DOTALL,
+    ),
+    re.compile(
+        r'<([a-z0-9]+)[^>]*data-automation="advertiser-name"[^>]*>(.*?)</\1>',
+        re.IGNORECASE | re.DOTALL,
+    ),
+    re.compile(
+        r'<([a-z0-9]+)[^>]*data-automation="jobCompany"[^>]*>(.*?)</\1>',
+        re.IGNORECASE | re.DOTALL,
+    ),
+)
+
+
+def normalize_company_name(company: str | None) -> str:
+    """Clean HTML entities, encoding artifacts, and spacing noise from a company title."""
+    if not company:
+        return ""
+
+    text = re.sub(r"<[^>]+>", " ", str(company))
+    text = html.unescape(text)
+    text = re.sub(r"[\ufffd\u200b-\u200f\ufeff®™©]", "", text)
+    text = normalize_whitespace(text)
+    if not text:
+        return ""
+
+    text = re.sub(r"\(\s+", "(", text)
+    text = re.sub(r"\s+\)", ")", text)
+    text = re.sub(r"\[\s+", "[", text)
+    text = re.sub(r"\s+\]", "]", text)
+    text = re.sub(r"\b([Ss][Dd][Nn])\.([Bb][Hh][Dd])\b", r"\1. \2", text)
+    text = re.sub(r"\b([Pp][Tt][Ee])\.([Ll][Tt][Dd])\b", r"\1. \2", text)
+    text = normalize_whitespace(text).strip(" ,|•·:;/-–—")
+    return text[:200].rstrip()
+
+
+def extract_company_name(payload: dict[str, Any]) -> str:
+    """Extract and clean company title from portal payload fields or HTML fallbacks."""
+    advertiser = payload.get("advertiser")
+    advertiser_name = (
+        advertiser.get("name")
+        if isinstance(advertiser, dict)
+        else advertiser
+        if isinstance(advertiser, str)
+        else None
+    )
+
+    criteria = payload.get("criteria") if isinstance(payload.get("criteria"), dict) else {}
+    criteria_company = None
+    for key, val in criteria.items():
+        if (
+            isinstance(key, str)
+            and key.strip().lower() in {"company", "company name", "employer", "advertiser"}
+            and val
+        ):
+            criteria_company = str(val)
+            break
+
+    for candidate in (
+        payload.get("company"),
+        payload.get("company_name"),
+        advertiser_name,
+        criteria_company,
+    ):
+        if isinstance(candidate, str):
+            cleaned = normalize_company_name(candidate)
+            if cleaned:
+                return cleaned
+
+    raw_html = payload.get("raw_html")
+    if isinstance(raw_html, str) and raw_html:
+        for pattern in _COMPANY_HTML_PATTERNS:
+            match = pattern.search(raw_html)
+            if match:
+                inner = match.group(match.lastindex or 1)
+                cleaned = normalize_company_name(inner)
+                if cleaned:
+                    return cleaned
+
+    return "Unknown"
+
+
 # ---------------------------------------------------------------------------
 # 2.4 Load Structured Analytics
 # ---------------------------------------------------------------------------
+
+
+def ensure_companies_schema(conn: psycopg.Connection) -> None:
+    """Ensure companies dimension table and postings_fact.company_id column exist."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT to_regclass('public.companies');")
+        has_companies = cur.fetchone()[0] is not None
+        if not has_companies:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS companies (
+                    company_id SERIAL PRIMARY KEY,
+                    company_name VARCHAR(200) NOT NULL UNIQUE
+                );
+                """
+            )
+
+        cur.execute(
+            """
+            SELECT 1
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'postings_fact'
+              AND column_name = 'company_id';
+            """
+        )
+        has_company_id_col = cur.fetchone() is not None
+        if not has_company_id_col:
+            cur.execute(
+                """
+                ALTER TABLE postings_fact
+                ADD COLUMN IF NOT EXISTS company_id INTEGER REFERENCES companies(company_id);
+                """
+            )
+            cur.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_postings_fact_company
+                ON postings_fact (company_id);
+                """
+            )
+    conn.commit()
 
 
 class AnalyticsLoader:
@@ -1522,9 +2004,43 @@ class AnalyticsLoader:
 
     def __init__(self, conn: psycopg.Connection) -> None:
         self.conn = conn
+        self._company_cache: dict[str, int] = {}
         self._location_cache: dict[tuple[str, str], int] = {}
         self._role_cache: dict[str, int] = {}
         self._skill_cache: dict[str, int] = {}
+
+    def get_or_create_company(self, company_name: str) -> int:
+        name = (normalize_company_name(company_name) or "Unknown")[:200]
+        cache_key = name.lower()
+        if cache_key in self._company_cache:
+            return self._company_cache[cache_key]
+
+        with self.conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT company_id
+                FROM companies
+                WHERE LOWER(company_name) = LOWER(%s)
+                LIMIT 1;
+                """,
+                (name,),
+            )
+            row = cur.fetchone()
+            if row:
+                company_id = int(row[0])
+            else:
+                cur.execute(
+                    """
+                    INSERT INTO companies (company_name)
+                    VALUES (%s)
+                    RETURNING company_id;
+                    """,
+                    (name,),
+                )
+                company_id = int(cur.fetchone()[0])
+
+        self._company_cache[cache_key] = company_id
+        return company_id
 
     def get_or_create_location(self, city: str, state: str) -> int:
         key = (city[:60], state[:60])
@@ -1625,6 +2141,7 @@ class AnalyticsLoader:
         self,
         *,
         raw_posting_id: int,
+        company_id: int,
         role_category_id: int,
         location_id: int,
         job_title: str,
@@ -1641,6 +2158,7 @@ class AnalyticsLoader:
                 """
                 INSERT INTO postings_fact (
                     raw_posting_id,
+                    company_id,
                     role_category_id,
                     location_id,
                     job_title,
@@ -1652,11 +2170,12 @@ class AnalyticsLoader:
                     collected_date,
                     is_active
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING posting_id;
                 """,
                 (
                     raw_posting_id,
+                    company_id,
                     role_category_id,
                     location_id,
                     job_title[:200],
@@ -1676,16 +2195,18 @@ class AnalyticsLoader:
         posting_id: int,
         collected_date: date,
         is_active: bool,
+        company_id: int | None = None,
     ) -> None:
         with self.conn.cursor() as cur:
             cur.execute(
                 """
                 UPDATE postings_fact
                 SET collected_date = GREATEST(collected_date, %s),
-                    is_active = %s
+                    is_active = %s,
+                    company_id = COALESCE(company_id, %s)
                 WHERE posting_id = %s;
                 """,
-                (collected_date, is_active, posting_id),
+                (collected_date, is_active, company_id, posting_id),
             )
 
     def insert_posting_skills(
@@ -1741,7 +2262,11 @@ class AnalyticsLoader:
 # ---------------------------------------------------------------------------
 
 
-def process_raw_postings(dsn: str = DB_DSN) -> dict[str, int]:
+def process_raw_postings(
+    dsn: str = DB_DSN,
+    *,
+    reprocess_unloaded: bool = False,
+) -> dict[str, int]:
     """Run sub-processes 2.1 through 2.4 over all unprocessed raw_postings records."""
     stats = {
         "fetched": 0,
@@ -1754,6 +2279,28 @@ def process_raw_postings(dsn: str = DB_DSN) -> dict[str, int]:
     extractor = SkillExtractor()
 
     with psycopg.connect(dsn) as conn:
+        ensure_companies_schema(conn)
+        if reprocess_unloaded:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE raw_postings rp
+                    SET processed = FALSE
+                    WHERE processed = TRUE
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM postings_fact pf
+                          JOIN raw_postings pf_rp ON pf_rp.raw_posting_id = pf.raw_posting_id
+                          WHERE pf.raw_posting_id = rp.raw_posting_id
+                             OR (
+                                 LOWER(pf_rp.source) = LOWER(rp.source)
+                                 AND pf_rp.source_posting_id = rp.source_posting_id
+                             )
+                      );
+                    """
+                )
+            conn.commit()
+
         raw_records = fetch_unprocessed_raw_postings(conn)
         stats["fetched"] = len(raw_records)
         if not raw_records:
@@ -1775,12 +2322,16 @@ def process_raw_postings(dsn: str = DB_DSN) -> dict[str, int]:
             portal_key = (source, source_posting_id) if source_posting_id else None
 
             try:
+                company_name = extract_company_name(payload)
+
                 # 2.1 Deduplicate by unique portal posting ID
                 if portal_key and portal_key in existing_portal_map:
+                    company_id = loader.get_or_create_company(company_name)
                     loader.update_existing_posting_status(
                         posting_id=existing_portal_map[portal_key],
                         collected_date=collected_date,
                         is_active=is_active,
+                        company_id=company_id,
                     )
                     loader.mark_raw_processed(raw_posting_id)
                     conn.commit()
@@ -1789,24 +2340,27 @@ def process_raw_postings(dsn: str = DB_DSN) -> dict[str, int]:
 
                 # 2.1 Clean HTML & boilerplate
                 clean_text = build_clean_document_text(payload)
-                job_title = normalize_whitespace(payload.get("title")) or "Untitled Position"
+                raw_title = normalize_whitespace(payload.get("title"))
 
                 # 2.2 Extract skills (Regex + spaCy NLP)
                 extracted_skills = extractor.extract(clean_text)
 
                 # 2.3 Normalize attributes & metadata
+                job_title = normalize_job_title(raw_title) or "Untitled Position"
                 role_category_name = map_role_category(job_title, payload)
                 salary_min, salary_max = extract_salary_range(payload, clean_text)
-                seniority_level = normalize_seniority_level(job_title, payload, clean_text)
-                employment_type = normalize_employment_type(job_title, payload)
+                seniority_level = normalize_seniority_level(raw_title, payload, clean_text)
+                employment_type = normalize_employment_type(raw_title, payload)
                 city, state = normalize_location(payload)
                 posted_date = parse_posted_date(payload, collected_date)
 
                 # 2.4 Load dimensions, postings_fact, posting_skills, and flag processed
+                company_id = loader.get_or_create_company(company_name)
                 location_id = loader.get_or_create_location(city, state)
                 role_category_id = loader.get_or_create_role_category(role_category_name)
                 posting_id = loader.insert_posting_fact(
                     raw_posting_id=raw_posting_id,
+                    company_id=company_id,
                     role_category_id=role_category_id,
                     location_id=location_id,
                     job_title=job_title,
@@ -1849,5 +2403,219 @@ def process_raw_postings(dsn: str = DB_DSN) -> dict[str, int]:
     return stats
 
 
+def backfill_normalized_job_titles(dsn: str = DB_DSN) -> dict[str, int]:
+    """Re-normalize job_title on existing postings_fact rows from raw_postings."""
+    stats = {"checked": 0, "updated": 0}
+    with psycopg.connect(dsn) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT pf.posting_id, pf.job_title, rp.raw_json->>'title'
+                FROM postings_fact pf
+                JOIN raw_postings rp ON rp.raw_posting_id = pf.raw_posting_id
+                ORDER BY pf.posting_id ASC;
+                """
+            )
+            rows = cur.fetchall()
+            stats["checked"] = len(rows)
+
+            updates: list[tuple[str, int]] = []
+            for posting_id, current_title, raw_title in rows:
+                normalized = (normalize_job_title(raw_title) or "Untitled Position")[:200]
+                if normalized != current_title:
+                    updates.append((normalized, posting_id))
+
+            if updates:
+                cur.executemany(
+                    """
+                    UPDATE postings_fact
+                    SET job_title = %s
+                    WHERE posting_id = %s;
+                    """,
+                    updates,
+                )
+                stats["updated"] = len(updates)
+        conn.commit()
+
+    logger.info(
+        "Backfill job titles complete: checked=%d updated=%d",
+        stats["checked"],
+        stats["updated"],
+    )
+    return stats
+
+
+def backfill_normalized_locations(dsn: str = DB_DSN) -> dict[str, int]:
+    """Re-normalize locations on existing postings_fact rows from raw_postings and prune unused locations."""
+    stats = {"checked": 0, "updated": 0, "orphans_deleted": 0}
+    with psycopg.connect(dsn) as conn:
+        loader = AnalyticsLoader(conn)
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT pf.posting_id, pf.location_id, rp.raw_json
+                FROM postings_fact pf
+                JOIN raw_postings rp ON rp.raw_posting_id = pf.raw_posting_id
+                ORDER BY pf.posting_id ASC;
+                """
+            )
+            rows = cur.fetchall()
+            stats["checked"] = len(rows)
+
+            updates: list[tuple[int, int]] = []
+            for posting_id, current_location_id, raw_json in rows:
+                if isinstance(raw_json, str):
+                    try:
+                        payload = json.loads(raw_json)
+                    except json.JSONDecodeError:
+                        payload = {}
+                elif isinstance(raw_json, dict):
+                    payload = raw_json
+                else:
+                    payload = {}
+
+                city, state = normalize_location(payload)
+                new_location_id = loader.get_or_create_location(city, state)
+                if new_location_id != current_location_id:
+                    updates.append((new_location_id, posting_id))
+
+            if updates:
+                cur.executemany(
+                    """
+                    UPDATE postings_fact
+                    SET location_id = %s
+                    WHERE posting_id = %s;
+                    """,
+                    updates,
+                )
+                stats["updated"] = len(updates)
+
+            cur.execute(
+                """
+                DELETE FROM locations l
+                WHERE NOT EXISTS (
+                    SELECT 1
+                    FROM postings_fact pf
+                    WHERE pf.location_id = l.location_id
+                );
+                """
+            )
+            stats["orphans_deleted"] = cur.rowcount or 0
+        conn.commit()
+
+    logger.info(
+        "Backfill locations complete: checked=%d updated=%d orphans_deleted=%d",
+        stats["checked"],
+        stats["updated"],
+        stats["orphans_deleted"],
+    )
+    return stats
+
+
+def backfill_companies(dsn: str = DB_DSN) -> dict[str, int]:
+    """Extract companies for existing postings_fact rows from raw_postings and prune unused companies."""
+    stats = {"checked": 0, "updated": 0, "orphans_deleted": 0}
+    with psycopg.connect(dsn) as conn:
+        ensure_companies_schema(conn)
+        loader = AnalyticsLoader(conn)
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT pf.posting_id, pf.company_id, rp.raw_json
+                FROM postings_fact pf
+                JOIN raw_postings rp ON rp.raw_posting_id = pf.raw_posting_id
+                ORDER BY pf.posting_id ASC;
+                """
+            )
+            rows = cur.fetchall()
+            stats["checked"] = len(rows)
+
+            updates: list[tuple[int, int]] = []
+            for posting_id, current_company_id, raw_json in rows:
+                if isinstance(raw_json, str):
+                    try:
+                        payload = json.loads(raw_json)
+                    except json.JSONDecodeError:
+                        payload = {}
+                elif isinstance(raw_json, dict):
+                    payload = raw_json
+                else:
+                    payload = {}
+
+                company_name = extract_company_name(payload)
+                new_company_id = loader.get_or_create_company(company_name)
+                if new_company_id != current_company_id:
+                    updates.append((new_company_id, posting_id))
+
+            if updates:
+                cur.executemany(
+                    """
+                    UPDATE postings_fact
+                    SET company_id = %s
+                    WHERE posting_id = %s;
+                    """,
+                    updates,
+                )
+                stats["updated"] = len(updates)
+
+            cur.execute(
+                """
+                DELETE FROM companies c
+                WHERE NOT EXISTS (
+                    SELECT 1
+                    FROM postings_fact pf
+                    WHERE pf.company_id = c.company_id
+                );
+                """
+            )
+            stats["orphans_deleted"] = cur.rowcount or 0
+        conn.commit()
+
+    logger.info(
+        "Backfill companies complete: checked=%d updated=%d orphans_deleted=%d",
+        stats["checked"],
+        stats["updated"],
+        stats["orphans_deleted"],
+    )
+    return stats
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Process raw ICT job postings into normalized analytics tables."
+    )
+    parser.add_argument(
+        "--backfill-titles",
+        action="store_true",
+        help="Re-normalize job_title on existing postings_fact rows from raw_postings.",
+    )
+    parser.add_argument(
+        "--backfill-locations",
+        action="store_true",
+        help="Re-normalize location_id on existing postings_fact rows from raw_postings.",
+    )
+    parser.add_argument(
+        "--backfill-companies",
+        action="store_true",
+        help="Populate or re-normalize company_id on existing postings_fact rows from raw_postings.",
+    )
+    parser.add_argument(
+        "--reprocess-unloaded",
+        action="store_true",
+        help="Also process raw_postings marked processed=TRUE that have no postings_fact row.",
+    )
+    args = parser.parse_args()
+    if args.backfill_titles or args.backfill_locations or args.backfill_companies:
+        if args.backfill_titles:
+            backfill_normalized_job_titles()
+        if args.backfill_locations:
+            backfill_normalized_locations()
+        if args.backfill_companies:
+            backfill_companies()
+    else:
+        process_raw_postings(reprocess_unloaded=args.reprocess_unloaded)
+
+
 if __name__ == "__main__":
-    process_raw_postings()
+    main()
+
