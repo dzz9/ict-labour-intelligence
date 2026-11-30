@@ -1,20 +1,22 @@
+from __future__ import annotations
+
 import asyncio
-import json
-import os
+from collections.abc import Collection
 import random
 import re
+from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
-import psycopg
 from playwright.async_api import Page, Response, async_playwright
 
-BASE_URL = "https://my.jobstreet.com/ict-jobs/in-Malaysia"
 SOURCE = "jobstreet"
-DB_DSN = os.getenv(
-    "DATABASE_URL",
-    "dbname=ict_labour_intelligence user=postgres password=postgres host=localhost port=5432",
+DEFAULT_BASE_URL = "https://my.jobstreet.com/ict-jobs/in-Malaysia"
+DEFAULT_MAX_PAGES = 3
+DEFAULT_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/124.0.0.0 Safari/537.36"
 )
-MAX_PAGES = int(os.getenv("JOBSTREET_MAX_PAGES", "3"))
 
 
 def normalize_whitespace(text: str | None) -> str | None:
@@ -25,20 +27,20 @@ def normalize_whitespace(text: str | None) -> str | None:
     return normalized or None
 
 
-def clean_url(url: str) -> str:
+def clean_url(url: str, base_url: str = DEFAULT_BASE_URL) -> str:
     """Resolve relative JobStreet paths and strip tracking query params/fragments."""
     if not url:
         return ""
-    absolute = urljoin(BASE_URL, url.strip())
+    absolute = urljoin(base_url, url.strip())
     parsed = urlparse(absolute)
     return urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", "", ""))
 
 
-def build_search_page_url(page_number: int) -> str:
+def build_search_page_url(page_number: int, base_url: str = DEFAULT_BASE_URL) -> str:
     """Build the paginated JobStreet search URL for a 1-based page number."""
     if page_number <= 1:
-        return BASE_URL
-    parsed = urlparse(BASE_URL)
+        return base_url
+    parsed = urlparse(base_url)
     params = dict(parse_qsl(parsed.query, keep_blank_values=True))
     params["page"] = str(page_number)
     return urlunparse(
@@ -60,67 +62,6 @@ def extract_posting_id(card_job_id: str | None, url: str) -> str | None:
         if path:
             return path.split("/")[-1]
     return None
-
-
-def get_existing_posting_ids(
-    conn: psycopg.Connection,
-    posting_ids: list[str],
-    source: str = SOURCE,
-) -> set[str]:
-    """Return existing source_posting_id values already stored in raw_postings."""
-    unique_ids = list(set(posting_ids))
-    if not unique_ids:
-        return set()
-    query = """
-        SELECT DISTINCT source_posting_id
-        FROM raw_postings
-        WHERE source = %s
-          AND source_posting_id = ANY(%s);
-    """
-    with conn.cursor() as cur:
-        cur.execute(query, (source, unique_ids))
-        return {row[0] for row in cur.fetchall()}
-
-
-def insert_posting(
-    conn: psycopg.Connection,
-    source_posting_id: str,
-    url: str,
-    raw_payload: dict,
-) -> None:
-    """Insert a scraped job posting into the raw_postings table."""
-    query = """
-        INSERT INTO raw_postings (
-            raw_posting_id,
-            source,
-            source_posting_id,
-            url,
-            scraped_at,
-            raw_json,
-            processed
-        )
-        VALUES (
-            DEFAULT,
-            %s,
-            %s,
-            %s,
-            DEFAULT,
-            %s::jsonb,
-            FALSE
-        )
-        ON CONFLICT DO NOTHING;
-    """
-    with conn.cursor() as cur:
-        cur.execute(
-            query,
-            (
-                SOURCE,
-                source_posting_id,
-                url,
-                json.dumps(raw_payload),
-            ),
-        )
-    conn.commit()
 
 
 async def navigate_with_retry(
@@ -160,9 +101,13 @@ async def navigate_with_retry(
     )
 
 
-async def ensure_english_search_page(page: Page, url: str) -> Response:
+async def ensure_english_search_page(
+    page: Page,
+    url: str,
+    max_retries: int = 3,
+) -> Response:
     """Load a JobStreet search page and verify it is served in English."""
-    response = await navigate_with_retry(page, url)
+    response = await navigate_with_retry(page, url, max_retries=max_retries)
     html_lang = (await page.get_attribute("html", "lang") or "").strip().lower()
     if html_lang and not html_lang.startswith("en"):
         raise RuntimeError(
@@ -171,10 +116,13 @@ async def ensure_english_search_page(page: Page, url: str) -> Response:
     return response
 
 
-async def extract_search_cards(page: Page) -> list[dict]:
+async def extract_search_cards(
+    page: Page,
+    base_url: str = DEFAULT_BASE_URL,
+) -> list[dict[str, Any]]:
     """Parse job cards from the current JobStreet search results page."""
     cards = await page.query_selector_all("article[data-job-id]")
-    parsed_jobs: list[dict] = []
+    parsed_jobs: list[dict[str, Any]] = []
 
     for card in cards:
         card_job_id = await card.get_attribute("data-job-id")
@@ -183,13 +131,13 @@ async def extract_search_cards(page: Page) -> list[dict]:
             'a[data-automation="jobTitle"], a[data-automation="job-list-view-job-link"]'
         )
         raw_href = await link_el.get_attribute("href") if link_el else ""
-        cleaned_href = clean_url(raw_href) if raw_href else ""
+        cleaned_href = clean_url(raw_href, base_url=base_url) if raw_href else ""
 
         posting_id = extract_posting_id(card_job_id, cleaned_href)
         if not posting_id:
             continue
         if not cleaned_href:
-            cleaned_href = clean_url(f"/job/{posting_id}")
+            cleaned_href = clean_url(f"/job/{posting_id}", base_url=base_url)
 
         title_el = await card.query_selector('[data-automation="jobTitle"]')
         company_el = await card.query_selector('[data-automation="jobCompany"]')
@@ -351,9 +299,13 @@ async def extract_apollo_job_details(page: Page) -> dict:
     )
 
 
-async def fetch_job_detail(detail_page: Page, job: dict) -> dict | None:
+async def fetch_job_detail(
+    detail_page: Page,
+    job: dict[str, Any],
+    max_retries: int = 3,
+) -> dict[str, Any] | None:
     """Load a JobStreet job detail page and return the merged raw_payload."""
-    response = await navigate_with_retry(detail_page, job["url"])
+    response = await navigate_with_retry(detail_page, job["url"], max_retries=max_retries)
     status_code = response.status
 
     try:
@@ -492,21 +444,36 @@ async def fetch_job_detail(detail_page: Page, job: dict) -> dict | None:
     }
 
 
-async def scrape_jobstreet_jobs(max_pages: int = MAX_PAGES) -> None:
+async def scrape_jobstreet_jobs(
+    existing_posting_ids: Collection[str] | None = None,
+    *,
+    base_url: str = DEFAULT_BASE_URL,
+    max_pages: int = DEFAULT_MAX_PAGES,
+    headless: bool = True,
+    user_agent: str = DEFAULT_USER_AGENT,
+    viewport_width: int = 1366,
+    viewport_height: int = 768,
+    locale: str = "en-MY",
+    timezone_id: str = "Asia/Kuala_Lumpur",
+    accept_language: str = "en-MY,en-US;q=0.9,en;q=0.8",
+    max_retries: int = 3,
+    min_delay_seconds: float = 1.5,
+    max_delay_seconds: float = 2.5,
+) -> list[dict[str, Any]]:
+    """Scrape JobStreet ICT postings and return collected posting records."""
+    existing_ids = set(existing_posting_ids or ())
+    collected_postings: list[dict[str, Any]] = []
+
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
+        browser = await p.chromium.launch(headless=headless)
         try:
             context = await browser.new_context(
-                user_agent=(
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) "
-                    "Chrome/124.0.0.0 Safari/537.36"
-                ),
-                viewport={"width": 1366, "height": 768},
-                locale="en-MY",
-                timezone_id="Asia/Kuala_Lumpur",
+                user_agent=user_agent,
+                viewport={"width": viewport_width, "height": viewport_height},
+                locale=locale,
+                timezone_id=timezone_id,
                 extra_http_headers={
-                    "Accept-Language": "en-MY,en-US;q=0.9,en;q=0.8",
+                    "Accept-Language": accept_language,
                     "Upgrade-Insecure-Requests": "1",
                 },
             )
@@ -515,19 +482,19 @@ async def scrape_jobstreet_jobs(max_pages: int = MAX_PAGES) -> None:
             )
 
             page = await context.new_page()
-            jobs_to_fetch: list[dict] = []
+            jobs_to_fetch: list[dict[str, Any]] = []
             seen_posting_ids: set[str] = set()
 
             for page_number in range(1, max_pages + 1):
-                search_url = build_search_page_url(page_number)
-                await ensure_english_search_page(page, search_url)
+                search_url = build_search_page_url(page_number, base_url=base_url)
+                await ensure_english_search_page(page, search_url, max_retries=max_retries)
                 try:
                     await page.wait_for_selector("article[data-job-id]", timeout=30000)
                 except Exception:
-                    print(f"No job cards found on page {page_number}; stopping pagination.")
+                    print(f"[jobstreet] No job cards found on page {page_number}; stopping pagination.")
                     break
 
-                page_jobs = await extract_search_cards(page)
+                page_jobs = await extract_search_cards(page, base_url=base_url)
                 for job in page_jobs:
                     posting_id = job["source_posting_id"]
                     if posting_id in seen_posting_ids:
@@ -542,50 +509,48 @@ async def scrape_jobstreet_jobs(max_pages: int = MAX_PAGES) -> None:
                     break
 
                 if page_number < max_pages:
-                    await asyncio.sleep(random.uniform(1.5, 2.5))
+                    await asyncio.sleep(random.uniform(min_delay_seconds, max_delay_seconds))
 
-            with psycopg.connect(DB_DSN) as conn:
-                existing_ids = get_existing_posting_ids(
-                    conn, [job["source_posting_id"] for job in jobs_to_fetch]
-                )
-                new_jobs = [
-                    job
-                    for job in jobs_to_fetch
-                    if job["source_posting_id"] not in existing_ids
-                ]
-                skipped_count = len(jobs_to_fetch) - len(new_jobs)
-                print(
-                    f"Found {len(jobs_to_fetch)} unique postings; "
-                    f"skipping {skipped_count} existing, fetching {len(new_jobs)} new."
-                )
+            new_jobs = [
+                job
+                for job in jobs_to_fetch
+                if job["source_posting_id"] not in existing_ids
+            ]
+            skipped_count = len(jobs_to_fetch) - len(new_jobs)
+            print(
+                f"[jobstreet] Found {len(jobs_to_fetch)} unique postings; "
+                f"skipping {skipped_count} existing, fetching {len(new_jobs)} new."
+            )
 
-                if not new_jobs:
-                    return
+            if not new_jobs:
+                return []
 
-                detail_page = await context.new_page()
+            detail_page = await context.new_page()
 
-                for job in new_jobs:
-                    try:
-                        raw_payload = await fetch_job_detail(detail_page, job)
-                        if raw_payload is None:
-                            await asyncio.sleep(random.uniform(1.5, 2.5))
-                            continue
+            for job in new_jobs:
+                try:
+                    raw_payload = await fetch_job_detail(
+                        detail_page, job, max_retries=max_retries
+                    )
+                    if raw_payload is None:
+                        await asyncio.sleep(random.uniform(min_delay_seconds, max_delay_seconds))
+                        continue
 
-                        insert_posting(
-                            conn=conn,
-                            source_posting_id=job["source_posting_id"],
-                            url=job["url"],
-                            raw_payload=raw_payload,
-                        )
+                    collected_postings.append(
+                        {
+                            "source": SOURCE,
+                            "source_posting_id": job["source_posting_id"],
+                            "url": job["url"],
+                            "raw_json": raw_payload,
+                        }
+                    )
 
-                        await asyncio.sleep(random.uniform(1.5, 2.5))
-                    except Exception as exc:
-                        print(
-                            f"Failed to process job {job['source_posting_id']}: {exc}"
-                        )
+                    await asyncio.sleep(random.uniform(min_delay_seconds, max_delay_seconds))
+                except Exception as exc:
+                    print(
+                        f"[jobstreet] Failed to process job {job['source_posting_id']}: {exc}"
+                    )
         finally:
             await browser.close()
 
-
-if __name__ == "__main__":
-    asyncio.run(scrape_jobstreet_jobs())
+    return collected_postings

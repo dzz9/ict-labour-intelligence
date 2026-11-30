@@ -18,19 +18,20 @@ except ImportError:  # pragma: no cover - optional runtime fallback
     spacy = None
     PhraseMatcher = None
 
+from analytics.db import load_config, load_db_dsn
 from skill_taxonomy import SKILL_TAXONOMY, SkillSpec
 
+_CONFIG = load_config()
+
 logging.basicConfig(
-    level=os.getenv("LOG_LEVEL", "INFO"),
+    level=os.getenv("LOG_LEVEL") or _CONFIG.get("processing", "log_level", fallback="INFO"),
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
 logger = logging.getLogger(__name__)
 
-DB_DSN = os.getenv(
-    "DATABASE_URL",
-    "dbname=ict_labour_intelligence user=postgres password=postgres host=localhost port=5432",
+SPACY_MODEL = os.getenv("SPACY_MODEL") or _CONFIG.get(
+    "processing", "spacy_model", fallback="en_core_web_sm"
 )
-SPACY_MODEL = os.getenv("SPACY_MODEL", "en_core_web_sm")
 
 
 # ---------------------------------------------------------------------------
@@ -2263,7 +2264,7 @@ class AnalyticsLoader:
 
 
 def process_raw_postings(
-    dsn: str = DB_DSN,
+    dsn: str | None = None,
     *,
     reprocess_unloaded: bool = False,
 ) -> dict[str, int]:
@@ -2278,7 +2279,7 @@ def process_raw_postings(
 
     extractor = SkillExtractor()
 
-    with psycopg.connect(dsn) as conn:
+    with psycopg.connect(dsn or load_db_dsn()) as conn:
         ensure_companies_schema(conn)
         if reprocess_unloaded:
             with conn.cursor() as cur:
@@ -2403,10 +2404,10 @@ def process_raw_postings(
     return stats
 
 
-def backfill_normalized_job_titles(dsn: str = DB_DSN) -> dict[str, int]:
+def backfill_normalized_job_titles(dsn: str | None = None) -> dict[str, int]:
     """Re-normalize job_title on existing postings_fact rows from raw_postings."""
     stats = {"checked": 0, "updated": 0}
-    with psycopg.connect(dsn) as conn:
+    with psycopg.connect(dsn or load_db_dsn()) as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -2445,10 +2446,10 @@ def backfill_normalized_job_titles(dsn: str = DB_DSN) -> dict[str, int]:
     return stats
 
 
-def backfill_normalized_locations(dsn: str = DB_DSN) -> dict[str, int]:
+def backfill_normalized_locations(dsn: str | None = None) -> dict[str, int]:
     """Re-normalize locations on existing postings_fact rows from raw_postings and prune unused locations."""
     stats = {"checked": 0, "updated": 0, "orphans_deleted": 0}
-    with psycopg.connect(dsn) as conn:
+    with psycopg.connect(dsn or load_db_dsn()) as conn:
         loader = AnalyticsLoader(conn)
         with conn.cursor() as cur:
             cur.execute(
@@ -2512,10 +2513,10 @@ def backfill_normalized_locations(dsn: str = DB_DSN) -> dict[str, int]:
     return stats
 
 
-def backfill_companies(dsn: str = DB_DSN) -> dict[str, int]:
+def backfill_companies(dsn: str | None = None) -> dict[str, int]:
     """Extract companies for existing postings_fact rows from raw_postings and prune unused companies."""
     stats = {"checked": 0, "updated": 0, "orphans_deleted": 0}
-    with psycopg.connect(dsn) as conn:
+    with psycopg.connect(dsn or load_db_dsn()) as conn:
         ensure_companies_schema(conn)
         loader = AnalyticsLoader(conn)
         with conn.cursor() as cur:

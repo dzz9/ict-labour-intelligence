@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import json
+from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -14,7 +17,8 @@ from analytics.curriculum_syllabus import (
     parse_uploaded_syllabus_content,
     save_programme_syllabus,
 )
-from analytics.db import FilterCriteria, build_posting_filter_clause
+from analytics.db import FilterCriteria, build_posting_filter_clause, load_db_dsn
+import collect_data
 from analytics.gap_match.job_seeker_match import (
     WELL_MATCHED_THRESHOLD_PCT,
     compute_skill_match_condition,
@@ -247,6 +251,173 @@ class DashboardEndToEndUITests(unittest.TestCase):
         at.run()
         self.assertFalse(at.exception)
         self.assertTrue(any("Well Matched" in s.value for s in at.success))
+
+
+class ConfigAndCollectDataTests(unittest.TestCase):
+    def test_load_db_dsn_reads_ini_with_percent_characters_and_validates_section(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            ini_path = Path(tmp_dir) / "test_config.ini"
+            ini_path.write_text(
+                "[postgresql]\n"
+                "host = db.internal\n"
+                "port = 5433\n"
+                "dbname = ict_db\n"
+                "user = collector\n"
+                "password = sec%ret100%\n",
+                encoding="utf-8",
+            )
+            dsn = load_db_dsn(ini_path)
+            self.assertIn("host=db.internal", dsn)
+            self.assertIn("port=5433", dsn)
+            self.assertIn("dbname=ict_db", dsn)
+            self.assertIn("user=collector", dsn)
+            self.assertIn("sec%ret100%", dsn)
+
+            empty_ini = Path(tmp_dir) / "missing_pg.ini"
+            empty_ini.write_text("[scraper]\nheadless = true\n", encoding="utf-8")
+            with self.assertRaises(KeyError):
+                load_db_dsn(empty_ini)
+
+    def test_collect_data_runs_scrapers_in_parallel_and_inserts_in_single_query(self) -> None:
+        executed_queries: list[tuple[str, tuple]] = []
+
+        class RecordingCursor:
+            def __init__(self) -> None:
+                self.rowcount = 0
+                self._rows: list[tuple[str, str]] = []
+
+            def __enter__(self) -> RecordingCursor:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                pass
+
+            def execute(self, sql: str, params: tuple = ()) -> None:
+                executed_queries.append((sql, params))
+                if "SELECT source, source_posting_id" in sql:
+                    self._rows = [("jobstreet", "existing-js-1")]
+                elif "INSERT INTO raw_postings" in sql:
+                    self.rowcount = len(params[0])
+
+            def fetchall(self) -> list[tuple[str, str]]:
+                return self._rows
+
+        class RecordingConn:
+            def __enter__(self) -> RecordingConn:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                pass
+
+            def cursor(self) -> RecordingCursor:
+                return RecordingCursor()
+
+            def commit(self) -> None:
+                pass
+
+        js_entered = asyncio.Event()
+        li_entered = asyncio.Event()
+
+        async def fake_jobstreet(existing_posting_ids=None, **kwargs):
+            self.assertIn("existing-js-1", existing_posting_ids)
+            js_entered.set()
+            await asyncio.wait_for(li_entered.wait(), timeout=2.0)
+            return [
+                {
+                    "source": "jobstreet",
+                    "source_posting_id": "js-101",
+                    "url": "https://my.jobstreet.com/job/101",
+                    "raw_json": {"title": "Cloud Engineer"},
+                },
+                {
+                    "source": "jobstreet",
+                    "source_posting_id": "js-101",
+                    "url": "https://my.jobstreet.com/job/101",
+                    "raw_json": {"title": "Cloud Engineer duplicate"},
+                },
+            ]
+
+        async def fake_linkedin(existing_posting_ids=None, **kwargs):
+            li_entered.set()
+            await asyncio.wait_for(js_entered.wait(), timeout=2.0)
+            return [
+                {
+                    "source": "linkedin",
+                    "source_posting_id": "li-202",
+                    "url": "https://my.linkedin.com/jobs/view/202",
+                    "raw_json": {"title": "Data Analyst"},
+                }
+            ]
+
+        with (
+            patch("collect_data.psycopg.connect", side_effect=lambda dsn: RecordingConn()),
+            patch("collect_data.scrape_jobstreet_jobs", side_effect=fake_jobstreet),
+            patch("collect_data.scrape_linkedin_jobs", side_effect=fake_linkedin),
+        ):
+            summary = collect_data.collect_data()
+
+        self.assertEqual(summary, {"collected": 3, "unique": 2, "inserted": 2})
+        insert_calls = [q for q in executed_queries if "INSERT INTO raw_postings" in q[0]]
+        self.assertEqual(len(insert_calls), 1)
+        _, bound_params = insert_calls[0]
+        self.assertEqual(bound_params[0], ["jobstreet", "linkedin"])
+        self.assertEqual(bound_params[1], ["js-101", "li-202"])
+
+    def test_collect_data_still_inserts_when_one_scraper_fails(self) -> None:
+        insert_calls: list[tuple] = []
+
+        class RecordingCursor:
+            rowcount = 1
+
+            def __enter__(self) -> RecordingCursor:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                pass
+
+            def execute(self, sql: str, params: tuple = ()) -> None:
+                if "INSERT INTO raw_postings" in sql:
+                    insert_calls.append(params)
+
+            def fetchall(self) -> list:
+                return []
+
+        class RecordingConn:
+            def __enter__(self) -> RecordingConn:
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                pass
+
+            def cursor(self) -> RecordingCursor:
+                return RecordingCursor()
+
+            def commit(self) -> None:
+                pass
+
+        async def failing_linkedin(**kwargs):
+            raise RuntimeError("HTTP 999 rate limit")
+
+        async def ok_jobstreet(**kwargs):
+            return [
+                {
+                    "source": "jobstreet",
+                    "source_posting_id": "js-303",
+                    "url": "https://my.jobstreet.com/job/303",
+                    "raw_json": {"title": "Security Analyst"},
+                }
+            ]
+
+        with (
+            patch("collect_data.psycopg.connect", side_effect=lambda dsn: RecordingConn()),
+            patch("collect_data.scrape_jobstreet_jobs", side_effect=ok_jobstreet),
+            patch("collect_data.scrape_linkedin_jobs", side_effect=failing_linkedin),
+        ):
+            summary = collect_data.collect_data()
+
+        self.assertEqual(summary["inserted"], 1)
+        self.assertEqual(len(insert_calls), 1)
+        self.assertEqual(insert_calls[0][1], ["js-303"])
 
 
 if __name__ == "__main__":

@@ -11,10 +11,13 @@ from analytics.db import (
     build_posting_filter_clause,
     build_posting_joins,
     get_connection,
+    load_config,
 )
 from analytics.queries.role_counts import fetch_role_required_skill_percentages
 
-WELL_MATCHED_THRESHOLD_PCT = 80.0
+WELL_MATCHED_THRESHOLD_PCT = load_config().getfloat(
+    "dashboard", "well_matched_threshold_pct", fallback=80.0
+)
 
 
 @dataclass

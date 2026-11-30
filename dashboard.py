@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import streamlit as st
 
-from analytics.db import DB_DSN
 from modules.layout_manager import (
     render_arranged_widgets,
     render_layout_customizer_popover,
@@ -135,9 +134,9 @@ def main() -> None:
         return
 
     active_view = render_top_header(active_view)
-    filters, meta = render_sidebar_filters(active_view=active_view, dsn=DB_DSN)
+    filters, meta = render_sidebar_filters(active_view=active_view)
     st.divider()
-    render_arranged_widgets(view_name=active_view, filters=filters, meta=meta, dsn=DB_DSN)
+    render_arranged_widgets(view_name=active_view, filters=filters, meta=meta)
 
 
 if __name__ == "__main__":

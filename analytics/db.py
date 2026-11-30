@@ -1,15 +1,56 @@
 from __future__ import annotations
 
+import configparser
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import psycopg
+from psycopg.conninfo import make_conninfo
 
-DB_DSN = os.getenv(
-    "DATABASE_URL",
-    "dbname=ict_labour_intelligence user=postgres password=postgres host=localhost port=5432",
-)
+DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.ini"
+
+
+def load_config(config_path: str | Path | None = None) -> configparser.ConfigParser:
+    """Load shared project configuration from config.ini."""
+    path = Path(config_path) if config_path is not None else DEFAULT_CONFIG_PATH
+    parser = configparser.ConfigParser(interpolation=None)
+    if path.exists():
+        parser.read(path, encoding="utf-8")
+    return parser
+
+
+def load_db_dsn(config_path: str | Path | None = None) -> str:
+    """Build PostgreSQL connection string from config.ini [postgresql] (or DATABASE_URL override)."""
+    if config_path is None:
+        env_dsn = os.getenv("DATABASE_URL")
+        if env_dsn:
+            return env_dsn
+
+    path = Path(config_path) if config_path is not None else DEFAULT_CONFIG_PATH
+    if not path.exists():
+        raise FileNotFoundError(f"Configuration file not found: {path}")
+
+    parser = load_config(path)
+    section_name = "postgresql" if parser.has_section("postgresql") else "database"
+    if not parser.has_section(section_name):
+        raise KeyError(f"Missing [postgresql] section in {path}")
+
+    params = {key: val.strip() for key, val in parser.items(section_name) if val.strip()}
+    if not params:
+        raise ValueError(f"Empty [{section_name}] section in {path}")
+    return make_conninfo(**params)
+
+
+def _default_db_dsn() -> str | None:
+    try:
+        return load_db_dsn()
+    except (FileNotFoundError, KeyError, ValueError):
+        return None
+
+
+DB_DSN: str | None = _default_db_dsn()
 
 
 @dataclass(frozen=True)
@@ -29,9 +70,9 @@ class FilterCriteria:
     active_only: bool = False
 
 
-def get_connection(dsn: str = DB_DSN) -> psycopg.Connection:
-    """Open a PostgreSQL connection using the configured DSN."""
-    return psycopg.connect(dsn)
+def get_connection(dsn: str | None = None) -> psycopg.Connection:
+    """Open a PostgreSQL connection using the provided DSN or config.ini credentials."""
+    return psycopg.connect(dsn or load_db_dsn())
 
 
 def build_posting_joins(
@@ -124,7 +165,7 @@ def build_posting_filter_clause(
     return "WHERE " + " AND ".join(clauses), params
 
 
-def fetch_filter_metadata(dsn: str = DB_DSN) -> dict[str, Any]:
+def fetch_filter_metadata(dsn: str | None = None) -> dict[str, Any]:
     """Fetch available dimension values and bounds to populate sidebar filter controls."""
     with get_connection(dsn) as conn:
         with conn.cursor() as cur:
@@ -232,7 +273,7 @@ def fetch_filter_metadata(dsn: str = DB_DSN) -> dict[str, Any]:
     }
 
 
-def count_filtered_postings(filters: FilterCriteria | None, dsn: str = DB_DSN) -> int:
+def count_filtered_postings(filters: FilterCriteria | None, dsn: str | None = None) -> int:
     """Return total postings matching the active FilterCriteria."""
     joins_sql = build_posting_joins()
     where_sql, params = build_posting_filter_clause(filters)

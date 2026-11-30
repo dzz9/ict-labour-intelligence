@@ -4,11 +4,19 @@ from typing import Any
 
 import streamlit as st
 
-from analytics.db import DB_DSN, FilterCriteria, count_filtered_postings, fetch_filter_metadata
+from analytics.db import (
+    FilterCriteria,
+    count_filtered_postings,
+    fetch_filter_metadata,
+    load_config,
+)
+
+_CONFIG = load_config()
+FILTER_CACHE_TTL = _CONFIG.getint("dashboard", "filter_cache_ttl", fallback=120)
 
 
-@st.cache_data(ttl=120, show_spinner=False)
-def get_cached_filter_metadata(dsn: str = DB_DSN) -> dict[str, Any]:
+@st.cache_data(ttl=FILTER_CACHE_TTL, show_spinner=False)
+def get_cached_filter_metadata(dsn: str | None = None) -> dict[str, Any]:
     """Cached lookup of available filter dimensions from PostgreSQL."""
     return fetch_filter_metadata(dsn)
 
@@ -84,7 +92,7 @@ def sync_market_skill_checkbox(skill_name: str) -> None:
     st.session_state["flt_required_skills"] = sorted(current)
 
 
-def render_sidebar_filters(active_view: str, dsn: str = DB_DSN) -> tuple[FilterCriteria, dict[str, Any]]:
+def render_sidebar_filters(active_view: str, dsn: str | None = None) -> tuple[FilterCriteria, dict[str, Any]]:
     """Render sidebar filter controls and return active FilterCriteria + metadata."""
     meta = get_cached_filter_metadata(dsn)
     salary_bounds: tuple[int, int] = meta["salary_bounds"]

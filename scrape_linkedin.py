@@ -1,18 +1,27 @@
+from __future__ import annotations
+
 import asyncio
-import json
-import os
+from collections.abc import Collection
 import random
 import re
+from typing import Any
 from urllib.parse import urlparse, urlunparse
 
-import psycopg
-from playwright.async_api import APIRequestContext, BrowserContext, Page, Response, async_playwright
+from playwright.async_api import (
+    APIRequestContext,
+    BrowserContext,
+    Page,
+    Response,
+    async_playwright,
+)
 
-BASE_URL = "https://my.linkedin.com/jobs/search?keywords=ict&location=Malaysia"
 SOURCE = "linkedin"
-DB_DSN = os.getenv(
-    "DATABASE_URL",
-    "dbname=ict_labour_intelligence user=postgres password=postgres host=localhost port=5432",
+DEFAULT_BASE_URL = "https://my.linkedin.com/jobs/search?keywords=ict&location=Malaysia"
+DEFAULT_SCROLL_ITERATIONS = 3
+DEFAULT_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/124.0.0.0 Safari/537.36"
 )
 # my.linkedin.com ignores Accept-Language: en-MY and defaults guests to ms-my; en-us is its supported English cookie.
 LINKEDIN_LANG_COOKIE = {
@@ -47,67 +56,6 @@ def extract_posting_id(card_urn: str | None, url: str) -> str | None:
         if path:
             return path.split("/")[-1]
     return None
-
-
-def get_existing_posting_ids(
-    conn: psycopg.Connection,
-    posting_ids: list[str],
-    source: str = SOURCE,
-) -> set[str]:
-    """Return existing source_posting_id values already stored in raw_postings."""
-    unique_ids = list(set(posting_ids))
-    if not unique_ids:
-        return set()
-    query = """
-        SELECT DISTINCT source_posting_id
-        FROM raw_postings
-        WHERE source = %s
-          AND source_posting_id = ANY(%s);
-    """
-    with conn.cursor() as cur:
-        cur.execute(query, (source, unique_ids))
-        return {row[0] for row in cur.fetchall()}
-
-
-def insert_posting(
-    conn: psycopg.Connection,
-    source_posting_id: str,
-    url: str,
-    raw_payload: dict,
-) -> None:
-    """Insert a scraped job posting into the raw_postings table."""
-    query = """
-        INSERT INTO raw_postings (
-            raw_posting_id,
-            source,
-            source_posting_id,
-            url,
-            scraped_at,
-            raw_json,
-            processed
-        )
-        VALUES (
-            DEFAULT,
-            %s,
-            %s,
-            %s,
-            DEFAULT,
-            %s::jsonb,
-            FALSE
-        )
-        ON CONFLICT DO NOTHING;
-    """
-    with conn.cursor() as cur:
-        cur.execute(
-            query,
-            (
-                SOURCE,
-                source_posting_id,
-                url,
-                json.dumps(raw_payload),
-            ),
-        )
-    conn.commit()
 
 
 async def fetch_job_detail(
@@ -176,16 +124,21 @@ async def navigate_with_retry(
     raise RuntimeError(f"Exhausted retries loading {url or page.url}: HTTP {last_status}")
 
 
-async def ensure_english_search_page(context: BrowserContext, page: Page) -> None:
+async def ensure_english_search_page(
+    context: BrowserContext,
+    page: Page,
+    base_url: str = DEFAULT_BASE_URL,
+    max_retries: int = 3,
+) -> None:
     """Ensure LinkedIn serves the Malaysia search page and session in English."""
-    await navigate_with_retry(page, BASE_URL)
+    await navigate_with_retry(page, base_url, max_retries=max_retries)
     html_lang = (await page.get_attribute("html", "lang") or "").strip().lower()
 
     await context.add_cookies([LINKEDIN_LANG_COOKIE])
 
     if not html_lang.startswith("en"):
         await asyncio.sleep(random.uniform(1.5, 2.5))
-        await navigate_with_retry(page)
+        await navigate_with_retry(page, max_retries=max_retries)
         html_lang = (await page.get_attribute("html", "lang") or "").strip().lower()
         if not html_lang.startswith("en"):
             raise RuntimeError(
@@ -193,21 +146,36 @@ async def ensure_english_search_page(context: BrowserContext, page: Page) -> Non
             )
 
 
-async def scrape_linkedin_jobs() -> None:
+async def scrape_linkedin_jobs(
+    existing_posting_ids: Collection[str] | None = None,
+    *,
+    base_url: str = DEFAULT_BASE_URL,
+    scroll_iterations: int = DEFAULT_SCROLL_ITERATIONS,
+    headless: bool = True,
+    user_agent: str = DEFAULT_USER_AGENT,
+    viewport_width: int = 1366,
+    viewport_height: int = 768,
+    locale: str = "en-MY",
+    timezone_id: str = "Asia/Kuala_Lumpur",
+    accept_language: str = "en-MY,en-US;q=0.9,en;q=0.8",
+    max_retries: int = 3,
+    min_delay_seconds: float = 1.5,
+    max_delay_seconds: float = 2.5,
+) -> list[dict[str, Any]]:
+    """Scrape LinkedIn ICT postings and return collected posting records."""
+    existing_ids = set(existing_posting_ids or ())
+    collected_postings: list[dict[str, Any]] = []
+
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
+        browser = await p.chromium.launch(headless=headless)
         try:
             context = await browser.new_context(
-                user_agent=(
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) "
-                    "Chrome/124.0.0.0 Safari/537.36"
-                ),
-                viewport={"width": 1366, "height": 768},
-                locale="en-MY",
-                timezone_id="Asia/Kuala_Lumpur",
+                user_agent=user_agent,
+                viewport={"width": viewport_width, "height": viewport_height},
+                locale=locale,
+                timezone_id=timezone_id,
                 extra_http_headers={
-                    "Accept-Language": "en-MY,en-US;q=0.9,en;q=0.8",
+                    "Accept-Language": accept_language,
                     "Upgrade-Insecure-Requests": "1",
                 },
             )
@@ -216,16 +184,17 @@ async def scrape_linkedin_jobs() -> None:
             )
 
             page = await context.new_page()
-            await ensure_english_search_page(context, page)
+            await ensure_english_search_page(
+                context, page, base_url=base_url, max_retries=max_retries
+            )
             await page.wait_for_selector("ul.jobs-search__results-list li", timeout=30000)
 
-            # Scroll down to load additional postings
-            for _ in range(3):
+            for _ in range(scroll_iterations):
                 await page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
                 await page.wait_for_timeout(1500)
 
             cards = await page.query_selector_all("ul.jobs-search__results-list > li")
-            jobs_to_fetch = []
+            jobs_to_fetch: list[dict[str, Any]] = []
             seen_posting_ids: set[str] = set()
 
             for card in cards:
@@ -267,30 +236,27 @@ async def scrape_linkedin_jobs() -> None:
                     }
                 )
 
-            with psycopg.connect(DB_DSN) as conn:
-                existing_ids = get_existing_posting_ids(
-                    conn, [job["source_posting_id"] for job in jobs_to_fetch]
-                )
-                new_jobs = [
-                    job
-                    for job in jobs_to_fetch
-                    if job["source_posting_id"] not in existing_ids
-                ]
-                skipped_count = len(jobs_to_fetch) - len(new_jobs)
-                print(
-                    f"Found {len(jobs_to_fetch)} unique postings; "
-                    f"skipping {skipped_count} existing, fetching {len(new_jobs)} new."
-                )
+            new_jobs = [
+                job
+                for job in jobs_to_fetch
+                if job["source_posting_id"] not in existing_ids
+            ]
+            skipped_count = len(jobs_to_fetch) - len(new_jobs)
+            print(
+                f"[linkedin] Found {len(jobs_to_fetch)} unique postings; "
+                f"skipping {skipped_count} existing, fetching {len(new_jobs)} new."
+            )
 
-                if not new_jobs:
-                    return
+            if not new_jobs:
+                return []
 
-                # Parse guest HTML fragments with JS disabled so embedded redirect scripts cannot trigger navigation.
-                parse_context = await browser.new_context(
-                    java_script_enabled=False,
-                    locale="en-MY",
-                    timezone_id="Asia/Kuala_Lumpur",
-                )
+            # Parse guest HTML fragments with JS disabled so embedded redirect scripts cannot trigger navigation.
+            parse_context = await browser.new_context(
+                java_script_enabled=False,
+                locale=locale,
+                timezone_id=timezone_id,
+            )
+            try:
                 detail_page = await parse_context.new_page()
 
                 for job in new_jobs:
@@ -300,14 +266,17 @@ async def scrape_linkedin_jobs() -> None:
                     )
                     try:
                         status_code, final_url, raw_html = await fetch_job_detail(
-                            context.request, detail_url, context=context
+                            context.request,
+                            detail_url,
+                            context=context,
+                            max_retries=max_retries,
                         )
                         if status_code != 200 or "authwall" in final_url:
                             print(
-                                f"Skipping job {job['source_posting_id']}: "
+                                f"[linkedin] Skipping job {job['source_posting_id']}: "
                                 f"status={status_code}, url={final_url}"
                             )
-                            await asyncio.sleep(random.uniform(1.5, 2.5))
+                            await asyncio.sleep(random.uniform(min_delay_seconds, max_delay_seconds))
                             continue
 
                         await detail_page.set_content(
@@ -327,7 +296,7 @@ async def scrape_linkedin_jobs() -> None:
                         criteria_items = await detail_page.query_selector_all(
                             "li.description__job-criteria-item"
                         )
-                        criteria = {}
+                        criteria: dict[str, str] = {}
                         for item in criteria_items:
                             header_el = await item.query_selector(
                                 "h3.description__job-criteria-subheader"
@@ -349,21 +318,23 @@ async def scrape_linkedin_jobs() -> None:
                             "raw_html": raw_html,
                         }
 
-                        insert_posting(
-                            conn=conn,
-                            source_posting_id=job["source_posting_id"],
-                            url=job["url"],
-                            raw_payload=raw_payload,
+                        collected_postings.append(
+                            {
+                                "source": SOURCE,
+                                "source_posting_id": job["source_posting_id"],
+                                "url": job["url"],
+                                "raw_json": raw_payload,
+                            }
                         )
 
-                        await asyncio.sleep(random.uniform(1.5, 2.5))
+                        await asyncio.sleep(random.uniform(min_delay_seconds, max_delay_seconds))
                     except Exception as exc:
                         print(
-                            f"Failed to process job {job['source_posting_id']}: {exc}"
+                            f"[linkedin] Failed to process job {job['source_posting_id']}: {exc}"
                         )
+            finally:
+                await parse_context.close()
         finally:
             await browser.close()
 
-
-if __name__ == "__main__":
-    asyncio.run(scrape_linkedin_jobs())
+    return collected_postings

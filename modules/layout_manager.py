@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 import streamlit as st
 
-from analytics.db import DB_DSN, FilterCriteria
+from analytics.db import FilterCriteria
 
 SpanType = Literal["half", "full"]
 
@@ -374,7 +374,7 @@ def render_arranged_widgets(
     view_name: str,
     filters: FilterCriteria,
     meta: dict[str, Any],
-    dsn: str = DB_DSN,
+    dsn: str | None = None,
 ) -> None:
     """Render all visible widgets for the active view according to the arranged row grid."""
     all_items = get_view_layout(view_name)
