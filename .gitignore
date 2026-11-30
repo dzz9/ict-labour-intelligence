@@ -8,3 +8,6 @@ ENV/
 # Python cache and build files
 __pycache__/
 *.py[cod]
+
+# Streamlit agent skills (environment-specific symlinks)
+.agents/skills/developing-with-streamlit

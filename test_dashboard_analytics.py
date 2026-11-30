@@ -1,0 +1,253 @@
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from unittest.mock import patch
+
+import pandas as pd
+
+from analytics.curriculum_syllabus import (
+    delete_programme_syllabus,
+    get_covered_skill_names,
+    has_available_syllabus,
+    parse_uploaded_syllabus_content,
+    save_programme_syllabus,
+)
+from analytics.db import FilterCriteria, build_posting_filter_clause
+from analytics.gap_match.job_seeker_match import (
+    WELL_MATCHED_THRESHOLD_PCT,
+    compute_skill_match_condition,
+)
+from analytics.gap_match.syllabus_gap import classify_gap_priority, evaluate_syllabus_gap
+from modules.layout_manager import (
+    VIEW_WIDGET_CATALOG,
+    WidgetDescriptor,
+    auto_arrange_widgets,
+    build_layout_rows,
+    load_widget_module,
+)
+from analytics.queries.role_counts import fetch_role_required_skill_percentages
+from streamlit.testing.v1 import AppTest
+
+
+class FilterBuilderTests(unittest.TestCase):
+    def test_default_filter_produces_clean_where_clause(self) -> None:
+        where_sql, params = build_posting_filter_clause(FilterCriteria())
+        self.assertEqual(where_sql, "WHERE 1=1")
+        self.assertEqual(params, [])
+
+    def test_parameterized_filters_cover_all_sidebar_fields(self) -> None:
+        criteria = FilterCriteria(
+            salary_min=4000.0,
+            salary_max=12000.0,
+            include_undisclosed_salary=False,
+            role_categories=("Cloud & DevOps", "Cybersecurity"),
+            states=("Kuala Lumpur", "Selangor"),
+            cities=("Cyberjaya",),
+            experience_levels=("Mid", "Senior"),
+            employment_types=("Full-time",),
+            companies=("Acme Tech",),
+            required_skills=("Python", "AWS"),
+            active_only=True,
+        )
+        where_sql, params = build_posting_filter_clause(criteria)
+        self.assertIn("pf.is_active = TRUE", where_sql)
+        self.assertIn("rc.role_category_name = ANY(%s)", where_sql)
+        self.assertIn("l.state = ANY(%s)", where_sql)
+        self.assertIn("l.city = ANY(%s)", where_sql)
+        self.assertIn("pf.seniority_level = ANY(%s)", where_sql)
+        self.assertIn("c.company_name = ANY(%s)", where_sql)
+        self.assertIn("s_flt.skill_name = ANY(%s)", where_sql)
+        self.assertEqual(params[0], 4000.0)
+        self.assertEqual(params[1], 12000.0)
+        self.assertEqual(len(params), 9)
+
+
+class JobSeekerMatchConditionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.role_skills_df = pd.DataFrame(
+            [
+                {"skill_name": "Python", "skill_category": "Programming Language", "mention_count": 30, "required_pct": 75.0},
+                {"skill_name": "SQL", "skill_category": "Programming Language", "mention_count": 26, "required_pct": 65.0},
+                {"skill_name": "AWS", "skill_category": "Cloud", "mention_count": 20, "required_pct": 50.0},
+                {"skill_name": "Docker", "skill_category": "Cloud", "mention_count": 16, "required_pct": 40.0},
+                {"skill_name": "Kubernetes", "skill_category": "Cloud", "mention_count": 12, "required_pct": 30.0},
+            ]
+        )
+
+    def test_eighty_percent_or_higher_triggers_well_matched(self) -> None:
+        # 4 out of 5 skills = 80.0% -> Well Matched!
+        res = compute_skill_match_condition(
+            personal_skills=["Python", "SQL", "AWS", "Docker"],
+            role_skills_df=self.role_skills_df,
+            role_label="Cloud & DevOps",
+        )
+        self.assertEqual(res.match_percentage, WELL_MATCHED_THRESHOLD_PCT)
+        self.assertTrue(res.is_well_matched)
+        self.assertIn("Well Matched!", res.status_message)
+        self.assertEqual(list(res.missing_skills_ranked["skill_name"]), ["Kubernetes"])
+
+    def test_below_eighty_percent_ranks_missing_skills_by_frequency(self) -> None:
+        # 1 out of 5 skills = 20.0% -> Needs upskilling, missing ranked strictly by mention_count DESC
+        res = compute_skill_match_condition(
+            personal_skills=["Docker"],
+            role_skills_df=self.role_skills_df,
+            role_label="Cloud & DevOps",
+        )
+        self.assertEqual(res.match_percentage, 20.0)
+        self.assertFalse(res.is_well_matched)
+        self.assertNotIn("Well Matched!", res.status_message)
+        self.assertEqual(
+            list(res.missing_skills_ranked["skill_name"]),
+            ["Python", "SQL", "AWS", "Kubernetes"],
+        )
+        self.assertEqual(
+            list(res.missing_skills_ranked["priority_rank"]),
+            [1, 2, 3, 4],
+        )
+        self.assertEqual(
+            list(res.missing_skills_ranked["projected_match_pct"]),
+            [40.0, 60.0, 80.0, 100.0],
+        )
+
+    def test_empty_role_skills_handled_safely(self) -> None:
+        empty_df = pd.DataFrame(columns=["skill_name", "skill_category", "mention_count", "required_pct"])
+        res = compute_skill_match_condition(["Python"], empty_df, role_label="Empty Role")
+        self.assertFalse(res.role_has_data)
+        self.assertEqual(res.match_percentage, 0.0)
+        self.assertFalse(res.is_well_matched)
+
+
+class SyllabusGapSafeguardTests(unittest.TestCase):
+    def test_empty_syllabus_prevents_logical_error_and_prompts_user(self) -> None:
+        with patch("analytics.gap_match.syllabus_gap.list_programmes", return_value=[]):
+            report = evaluate_syllabus_gap(programme_name=None)
+        self.assertFalse(report.syllabus_available)
+        self.assertIsNotNone(report.prompt_message)
+        self.assertIn("upload", report.prompt_message.lower())
+        self.assertTrue(report.indicator_table.empty)
+
+    def test_zero_covered_skills_programme_prompts_selection_or_upload(self) -> None:
+        with (
+            patch(
+                "analytics.gap_match.syllabus_gap.list_programmes",
+                return_value=[{"programme_name": "BSc CS", "covered_count": 5}],
+            ),
+            patch("analytics.gap_match.syllabus_gap.has_available_syllabus", return_value=False),
+        ):
+            report = evaluate_syllabus_gap(programme_name="Empty Diploma")
+        self.assertFalse(report.syllabus_available)
+        self.assertEqual(report.available_programmes, ["BSc CS"])
+        self.assertIn("empty", report.prompt_message.lower())
+
+    def test_gap_priority_classification(self) -> None:
+        self.assertEqual(classify_gap_priority(True, 30.0, "Surging"), "Covered in Syllabus")
+        self.assertEqual(classify_gap_priority(False, 20.0, "Stable"), "Critical Gap")
+        self.assertEqual(classify_gap_priority(False, 5.0, "Surging"), "High Gap")
+        self.assertEqual(classify_gap_priority(False, 3.0, "Stable"), "Moderate Gap")
+
+
+class LayoutAndDynamicLoadingTests(unittest.TestCase):
+    def test_auto_arrange_pairs_half_width_widgets_together(self) -> None:
+        items = [
+            WidgetDescriptor("w_half_1", "widgets.a", "Half 1", default_span="half"),
+            WidgetDescriptor("w_full_1", "widgets.b", "Full 1", default_span="full"),
+            WidgetDescriptor("w_half_2", "widgets.c", "Half 2", default_span="half"),
+        ]
+        arranged = auto_arrange_widgets(items)
+        rows = build_layout_rows(arranged)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([w.widget_id for w in rows[0]], ["w_half_1", "w_half_2"])
+        self.assertEqual([w.widget_id for w in rows[1]], ["w_full_1"])
+
+    def test_lazy_widget_loading_only_imports_requested_module(self) -> None:
+        target = "widgets.academic_role_donut"
+        unrelated = "widgets.jobseeker_geo_map"
+        sys.modules.pop(target, None)
+        sys.modules.pop(unrelated, None)
+
+        mod = load_widget_module(target)
+        self.assertTrue(hasattr(mod, "render"))
+        self.assertIn(target, sys.modules)
+        self.assertNotIn(unrelated, sys.modules)
+
+    def test_shared_widgets_present_in_both_views(self) -> None:
+        acad_ids = {w.widget_id for w in VIEW_WIDGET_CATALOG["academic_planner"]}
+        js_ids = {w.widget_id for w in VIEW_WIDGET_CATALOG["job_seeker"]}
+        self.assertIn("shared_skill_trends", acad_ids & js_ids)
+        self.assertIn("shared_employer_trends", acad_ids & js_ids)
+
+
+class CurriculumDatabaseIntegrationTests(unittest.TestCase):
+    TEST_PROGRAMME = "__ci_test_bsc_software_engineering__"
+
+    def tearDown(self) -> None:
+        delete_programme_syllabus(self.TEST_PROGRAMME)
+
+    def test_syllabus_upload_parse_save_and_gap_evaluation_roundtrip(self) -> None:
+        payload = json.dumps(
+            {
+                "programme_name": self.TEST_PROGRAMME,
+                "skills": ["Python", "SQL", "Git", "Agile / Scrum"],
+            }
+        ).encode("utf-8")
+        parsed = parse_uploaded_syllabus_content("syllabus.json", payload)
+        self.assertGreaterEqual(len(parsed["matched_skill_ids"]), 4)
+
+        save_res = save_programme_syllabus(self.TEST_PROGRAMME, parsed["matched_skill_ids"])
+        self.assertEqual(save_res["covered_count"], len(parsed["matched_skill_ids"]))
+        self.assertTrue(has_available_syllabus(self.TEST_PROGRAMME))
+
+        covered_names = get_covered_skill_names(self.TEST_PROGRAMME)
+        self.assertTrue({"Python", "SQL", "Git"}.issubset(covered_names))
+
+        gap_report = evaluate_syllabus_gap(self.TEST_PROGRAMME)
+        self.assertTrue(gap_report.syllabus_available)
+        self.assertFalse(gap_report.indicator_table.empty)
+        self.assertGreater(len(gap_report.missing_market_skills) + len(gap_report.aligned_market_skills), 0)
+
+
+class DashboardEndToEndUITests(unittest.TestCase):
+    def test_first_launch_views_toggles_and_rearrangement(self) -> None:
+        at = AppTest.from_file("dashboard.py", default_timeout=30)
+        at.run()
+        self.assertFalse(at.exception)
+        self.assertEqual(len(at.button), 2)
+
+        # Launch Academic Planner View & verify empty-syllabus safeguard when comparison toggled on
+        at.button(key="btn_launch_academic").click().run()
+        self.assertFalse(at.exception)
+        at.toggle(key="acad_syllabus_compare_toggle").set_value(True).run()
+        self.assertFalse(at.exception)
+        self.assertTrue(any("Syllabus Skill List Required" in w.value for w in at.warning))
+
+        # Rearrange top widget down one slot
+        at.button(key="card_dn_academic_planner_academic_curriculum_gap").click().run()
+        self.assertFalse(at.exception)
+        self.assertEqual(
+            at.session_state["widget_layout_academic_planner"][1]["widget_id"],
+            "academic_curriculum_gap",
+        )
+
+        # Switch to Job Seeker View and verify <80% vs >=80% skill-gap toggle behavior
+        at.session_state["selected_view"] = "job_seeker"
+        at.session_state["top_right_view_switcher"] = "job_seeker"
+        at.run()
+        self.assertFalse(at.exception)
+
+        at.toggle(key="js_skill_gap_toggle").set_value(True).run()
+        self.assertFalse(at.exception)
+        self.assertTrue(any("Skill Match:" in w.value for w in at.warning))
+
+        target_role = at.session_state["js_target_role"]
+        top_df = fetch_role_required_skill_percentages(role_category=target_role, limit=10)
+        top_skills = top_df["skill_name"].tolist()
+        at.session_state["personal_skills"] = top_skills[: max(1, int(len(top_skills) * 0.9))]
+        at.run()
+        self.assertFalse(at.exception)
+        self.assertTrue(any("Well Matched" in s.value for s in at.success))
+
+
+if __name__ == "__main__":
+    unittest.main()
