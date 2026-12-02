@@ -9,6 +9,7 @@ import process_raw
 from process_raw import (
     AnalyticsLoader,
     extract_company_name,
+    is_ict_related_job_title,
     map_role_category,
     normalize_company_name,
     normalize_job_title,
@@ -23,7 +24,10 @@ from processing.company import (
     normalize_company_name as split_normalize_company_name,
 )
 from processing.employment_type import normalize_employment_type
-from processing.job_title import normalize_job_title as split_normalize_job_title
+from processing.job_title import (
+    is_ict_related_job_title as split_is_ict_related_job_title,
+    normalize_job_title as split_normalize_job_title,
+)
 from processing.location import normalize_location as split_normalize_location
 from processing.posted_date import parse_posted_date
 from processing.role_category import ROLE_CATEGORY_RULES, map_role_category as split_map_role_category
@@ -142,6 +146,249 @@ class NormalizeJobTitleTests(unittest.TestCase):
         self.assertEqual(
             map_role_category(cleaned, {}),
             map_role_category(raw, {}),
+        )
+
+    def test_removes_company_and_branch_names_matching_company_field(self) -> None:
+        cases = [
+            (
+                "Technical Assistant (McDonald\u2019s Kuching 1)",
+                "McDonald's Malaysia (Gerbang Alaf Restaurants Sdn Bhd)",
+                "Technical Assistant",
+            ),
+            (
+                "Technical Assistant (McDonald\u2019s Pandu Lalu Seremban 1 (Berhampiran Muzium))",
+                "McDonald's Malaysia (Gerbang Alaf Restaurants Sdn Bhd)",
+                "Technical Assistant",
+            ),
+            (
+                "IT Manager (Chiang Heng HQ Perai)",
+                "Chiang Heng Gold and Diamond Sdn Bhd",
+                "IT Manager",
+            ),
+            (
+                "Project Coordinator (Chiang Heng Sinar Puchong Hub)",
+                "Chiang Heng Gold and Diamond Sdn Bhd",
+                "Project Coordinator",
+            ),
+            (
+                "Service Crew (KyoChon ICT Central)",
+                "KyoChon Sdn Bhd",
+                "Service Crew",
+            ),
+            (
+                "IT Manager - The Nautilus, Curio Collection by Hilton",
+                "Hilton",
+                "IT Manager",
+            ),
+            (
+                "Manager, IT Operations (Proton Capital)",
+                "Proton",
+                "Manager, IT Operations",
+            ),
+            (
+                "Software Engineer (Backend, Grab KL)",
+                "Grab Holdings",
+                "Software Engineer (Backend)",
+            ),
+            (
+                "IT Support (Agrobank Shah Alam)",
+                "Bank Pertanian Malaysia Berhad (Agrobank)",
+                "IT Support",
+            ),
+            (
+                "IT Executive - Blue Solutions KL",
+                "Blue Solutions Sdn Bhd",
+                "IT Executive",
+            ),
+            (
+                "Chiang Heng Perai - IT Manager",
+                "Chiang Heng Gold and Diamond Sdn Bhd",
+                "IT Manager",
+            ),
+            (
+                "Software Engineer (Data Center / Chiang Heng Perai)",
+                "Chiang Heng Gold and Diamond Sdn Bhd",
+                "Software Engineer (Data Center)",
+            ),
+        ]
+        for raw, company, expected in cases:
+            with self.subTest(raw=raw, company=company):
+                self.assertEqual(normalize_job_title(raw, company=company), expected)
+
+    def test_preserves_titles_against_company_false_positives(self) -> None:
+        cases = [
+            (
+                "Huawei APAC Wireless Solution Sales Product Engineer",
+                "Huawei Technologies (Malaysia) Sdn. Bhd",
+                "Huawei APAC Wireless Solution Sales Product Engineer",
+            ),
+            (
+                "Cloud Engineer (AWS)",
+                "Amazon Web Services (AWS)",
+                "Cloud Engineer (AWS)",
+            ),
+            (
+                "Senior Manager, IT Solutions (SAP)",
+                "SAP Malaysia Sdn Bhd",
+                "Senior Manager, IT Solutions (SAP)",
+            ),
+            (
+                "Senior IT Manager (Education)",
+                "Raffles Education Limited",
+                "Senior IT Manager (Education)",
+            ),
+            (
+                "IT Engineer (Services)",
+                "Tech Mahindra ICT Services Sdn Bhd",
+                "IT Engineer (Services)",
+            ),
+            (
+                "Software Engineer (Confidential Project)",
+                "Confidential Company",
+                "Software Engineer (Confidential Project)",
+            ),
+            (
+                "IT Support (Private Cloud)",
+                "Private Advertiser",
+                "IT Support (Private Cloud)",
+            ),
+            (
+                "Senior IT Executive (System & Network Analyst)",
+                "Transaction Network Services (TNS)",
+                "Senior IT Executive (System & Network Analyst)",
+            ),
+        ]
+        for raw, company, expected in cases:
+            with self.subTest(raw=raw, company=company):
+                self.assertEqual(normalize_job_title(raw, company=company), expected)
+
+    def test_removes_language_and_candidate_requirements(self) -> None:
+        cases = [
+            ("Project Manager - Mandarin Speaker", "Project Manager"),
+            ("Procurement Specialist (Mandarin Speaker)", "Procurement Specialist"),
+            ("IT Support Executive - Mandarin Speaker", "IT Support Executive"),
+            ("Recruitment Coordinator - Mandarin/Cantonese", "Recruitment Coordinator"),
+            ("IT Engineer (Japanese Speaker) - Entry level", "IT Engineer - Entry level"),
+            (
+                "L1 Helpdesk Analyst | MRT Bandar Utama | Korean speaker (TOPIK 4 and above)",
+                "L1 Helpdesk Analyst | MRT Bandar Utama",
+            ),
+            ("Software Engineer (Mandarin)", "Software Engineer"),
+            ("Project Manager - Mandarin", "Project Manager"),
+            ("Mandarin-Speaking Software Engineer", "Software Engineer"),
+            ("Mandarin Speaking Project Manager", "Project Manager"),
+            ("Customer Support (Fluent in Mandarin & English)", "Customer Support"),
+            ("IT Support (BM & Mandarin)", "IT Support"),
+            ("Software Engineer (Java / Mandarin Speaker)", "Software Engineer (Java)"),
+            ("Helpdesk Analyst (JLPT N2 & above)", "Helpdesk Analyst"),
+            (
+                "IT Engineer (Min 3 Years Experience | Own Transport | Malaysians Only)",
+                "IT Engineer",
+            ),
+            ("Field Technician (SPM / STPM | Valid Driving License)", "Field Technician"),
+            ("Support Executive (Willing to Travel | Female Preferred)", "Support Executive"),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(normalize_job_title(raw), expected)
+
+    def test_preserves_language_subject_roles_and_non_requirements(self) -> None:
+        unchanged = [
+            "English/Mandarin/ICT/Science Teacher",
+            "Teacher - Mandarin/English/Maths/ICT/Physics/Chemistry/Biology/PE/Supervision",
+            "Mandarin Teacher",
+            "Japanese Translator",
+            "Translator (Mandarin / English)",
+            "IT Business Analyst for Cloud (License Management)",
+            "Data Centre Shift NOC Engineer (BMS)",
+            "IT Support (BI)",
+        ]
+        for raw in unchanged:
+            with self.subTest(raw=raw):
+                self.assertEqual(normalize_job_title(raw), raw)
+
+    def test_maukerja_sample_payloads_title_normalization(self) -> None:
+        sample_dir = Path(__file__).resolve().parent / "sample_data"
+        mandarin_sample = json.loads(
+            (sample_dir / "sample-maukerja-ICCGwgQXcP.json").read_text(encoding="utf-8")
+        )
+        mcd_sample = json.loads(
+            (sample_dir / "sample-maukerja-244X5qhzNo.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            normalize_job_title(
+                mandarin_sample["title"],
+                company=extract_company_name(mandarin_sample),
+            ),
+            "Project Manager",
+        )
+        self.assertEqual(
+            normalize_job_title(
+                mcd_sample["title"],
+                company=extract_company_name(mcd_sample),
+            ),
+            "Technical Assistant",
+        )
+
+    def test_backfill_normalized_job_titles_uses_company_field(self) -> None:
+        recorded_updates: list[tuple[str, int]] = []
+
+        class BackfillCursor:
+            def __enter__(self) -> "BackfillCursor":
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                pass
+
+            def execute(self, sql: str, params: tuple[object, ...] = ()) -> None:
+                pass
+
+            def fetchall(self) -> list[tuple[object, ...]]:
+                return [
+                    (
+                        1,
+                        "Technical Assistant (McDonald\u2019s Kuching 1)",
+                        {
+                            "title": "Technical Assistant (McDonald\u2019s Kuching 1)",
+                            "company": "McDonald's Malaysia (Gerbang Alaf Restaurants Sdn Bhd)",
+                        },
+                    ),
+                    (
+                        2,
+                        "Project Manager - Mandarin Speaker",
+                        {
+                            "title": "Project Manager - Mandarin Speaker",
+                            "company": "Tech Mahindra ICT Services Sdn Bhd",
+                        },
+                    ),
+                ]
+
+            def executemany(self, sql: str, seq: list[tuple[str, int]]) -> None:
+                recorded_updates.extend(seq)
+
+        class BackfillConn:
+            def __enter__(self) -> "BackfillConn":
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                pass
+
+            def cursor(self) -> BackfillCursor:
+                return BackfillCursor()
+
+            def commit(self) -> None:
+                pass
+
+        with patch("process_raw.psycopg.connect", return_value=BackfillConn()):
+            stats = process_raw.backfill_normalized_job_titles("dbname=mock")
+
+        self.assertEqual(stats, {"checked": 2, "updated": 2})
+        self.assertEqual(
+            recorded_updates,
+            [
+                ("Technical Assistant", 1),
+                ("Project Manager", 2),
+            ],
         )
 
 
@@ -471,6 +718,7 @@ class SplitProcessingModulesTests(unittest.TestCase):
         self.assertIs(process_raw.ExtractedSkill, ExtractedSkill)
         self.assertIs(process_raw.SkillExtractor, SkillExtractor)
         self.assertIs(process_raw.normalize_job_title, split_normalize_job_title)
+        self.assertIs(process_raw.is_ict_related_job_title, split_is_ict_related_job_title)
         self.assertIs(process_raw.AnalyticsLoader, SplitAnalyticsLoader)
         self.assertIs(process_raw.map_role_category, split_map_role_category)
         self.assertIs(process_raw.ROLE_CATEGORY_RULES, ROLE_CATEGORY_RULES)
@@ -515,6 +763,277 @@ class SplitProcessingModulesTests(unittest.TestCase):
         self.assertFalse(
             determine_is_active(payload, datetime(2026, 12, 5, tzinfo=timezone.utc))
         )
+
+
+class IsIctRelatedJobTitleTests(unittest.TestCase):
+    def test_rejects_non_ict_job_titles(self) -> None:
+        non_ict_titles = [
+            "Retail Associate (Time Zone Ice-watch) - IOI CITY MALL",
+            "Senior Retail Associate (Time Zone Ice-watch) - SEREMBAN 2",
+            "Supervisor (Time Zone/ Ice-watch) - Seremban 2",
+            "Part-Time Sales Executive - Ice Cream (Outdoor Sales)",
+            "IT Sales Manager (Government Sector)",
+            "Sales Manager (Cybersecurity/IT)",
+            "IT Outdoor Sales (Photocopier Distributor and Solutions Provider | Printing and Office Technology)",
+            "Senior / Sales Executive (ICT / IT / Cloud Solutions)",
+            "Associate Client Manager (IT Sales)",
+            "Business Development Executive",
+            "Business Development Manager - (IT NextGen Infrastructure)",
+            "ICT Channel Manager",
+            "Secondary ICT Teacher",
+            "Primary Teacher (KSSR ICT)",
+            "ICT & Art Teacher",
+            "English/Mandarin/ICT/Science Teacher",
+            "Admission Executive & Teacher - English/Maths/ICT/Physics/Chemistry/Biology/PE",
+            "Programme Manager - School of Information Technology (Head of IT School)",
+            "Procurement Specialist",
+            "IT Procurement Manager",
+            "Purchasing Specialist",
+            "HR Executive",
+            "Human Resources Manager",
+            "Recruitment Coordinator",
+            "IT Recruiter",
+            "Talent Acquisition Specialist",
+            "Service Crew (KyoChon ICT Central)",
+            "Kitchen Crew",
+            "Restaurant Crew",
+            "Technical Assistant",
+            "CONSTRUCTION MANAGER - (DATA CENTER -IT / ICT / Fiber Optic)",
+            "Senior Contract Executive (ELV/ICT)",
+            "Accountant",
+            "Admin Clerk",
+            "Digital Marketing Executive",
+            "",
+            None,
+        ]
+        for title in non_ict_titles:
+            with self.subTest(title=title):
+                self.assertFalse(is_ict_related_job_title(title))
+
+        self.assertFalse(
+            is_ict_related_job_title(
+                "Service Crew (KyoChon ICT Central)",
+                company="KyoChon Sdn Bhd",
+            )
+        )
+
+    def test_accepts_ict_job_titles_including_edge_cases(self) -> None:
+        ict_titles = [
+            "Software Engineer",
+            "C# Developer",
+            "C++ Engineer",
+            ".NET Developer",
+            "ASP.NET Core Developer",
+            "Senior Cloud Engineer",
+            "Cybersecurity Analyst",
+            "Data Scientist",
+            "Data Engineer",
+            "IT Director",
+            "Senior IT Manager (Education)",
+            "IT Technical Trainer",
+            "Presales Engineer",
+            "Pre-Sales Consultant",
+            "Salesforce Developer",
+            "HRIS Analyst",
+            "HR Systems Engineer",
+            "SAP HR Consultant",
+            "SAP Retail Consultant",
+            "Retail IT Support",
+            "Technical Account Manager",
+            "Supply Chain Data Analyst",
+            "Project Manager",
+            "IT Project Manager (Software Delivery)",
+            "Helpdesk Specialist",
+            "Data Center Technician",
+            "UI/UX Designer",
+            "QA Engineer",
+            "DevOps Engineer",
+            "Network Engineer",
+            "M365 Business Analyst",
+            "AI Executive",
+        ]
+        for title in ict_titles:
+            with self.subTest(title=title):
+                self.assertTrue(is_ict_related_job_title(title))
+
+    def test_process_raw_postings_skips_non_ict_and_marks_processed(self) -> None:
+        raw_rows = [
+            (
+                10,
+                "maukerja",
+                "mk-retail-1",
+                "https://www.maukerja.my/en/job/mk-retail-1",
+                datetime(2026, 11, 24, tzinfo=timezone.utc),
+                {
+                    "title": "Retail Associate (Time Zone Ice-watch) - IOI CITY MALL",
+                    "company": "Habib Jewels Sdn Bhd",
+                    "description": "Greet customers and assist with watch sales.",
+                },
+            ),
+            (
+                11,
+                "jobstreet",
+                "js-teacher-1",
+                "https://my.jobstreet.com/job/js-teacher-1",
+                datetime(2026, 11, 24, tzinfo=timezone.utc),
+                {
+                    "title": "Secondary ICT Teacher",
+                    "company": "Collinz International",
+                    "description": "Teach ICT classes to secondary students.",
+                },
+            ),
+            (
+                12,
+                "maukerja",
+                "mk-proc-1",
+                "https://www.maukerja.my/en/job/mk-proc-1",
+                datetime(2026, 11, 24, tzinfo=timezone.utc),
+                {
+                    "title": "Procurement Specialist (Mandarin Speaker)",
+                    "company": "One Hope Charity",
+                    "description": "Manage purchasing and vendor quotations.",
+                },
+            ),
+            (
+                13,
+                "maukerja",
+                "mk-hr-1",
+                "https://www.maukerja.my/en/job/mk-hr-1",
+                datetime(2026, 11, 24, tzinfo=timezone.utc),
+                {
+                    "title": "Recruitment Coordinator - Mandarin/Cantonese",
+                    "company": "Tech Mahindra ICT Services Sdn Bhd",
+                    "description": "Coordinate HR recruitment pipelines.",
+                },
+            ),
+            (
+                14,
+                "jobstreet",
+                "js-sales-1",
+                "https://my.jobstreet.com/job/js-sales-1",
+                datetime(2026, 11, 24, tzinfo=timezone.utc),
+                {
+                    "title": "Sales Manager (Cybersecurity/IT)",
+                    "company": "Elitez Pte Ltd",
+                    "description": "Drive enterprise sales targets.",
+                },
+            ),
+            (
+                15,
+                "maukerja",
+                "mk-crew-1",
+                "https://www.maukerja.my/en/job/mk-crew-1",
+                datetime(2026, 11, 24, tzinfo=timezone.utc),
+                {
+                    "title": "Service Crew (KyoChon ICT Central)",
+                    "company": "KyoChon Sdn Bhd",
+                    "description": "Serve guests at KyoChon outlet.",
+                },
+            ),
+            (
+                16,
+                "linkedin",
+                "li-ict-1",
+                "https://my.linkedin.com/jobs/view/li-ict-1",
+                datetime(2026, 11, 24, tzinfo=timezone.utc),
+                {
+                    "title": "Senior Cloud Engineer (RM 10,000 - RM 14,000)",
+                    "company": "Acme Cloud Sdn Bhd",
+                    "location": "Kuala Lumpur, Malaysia",
+                    "description": "Build AWS and Kubernetes infrastructure.",
+                },
+            ),
+        ]
+
+        fact_rows: list[tuple[object, ...]] = []
+        companies_rows: list[tuple[int, str]] = []
+        processed_ids: list[int] = []
+        commit_count = 0
+
+        class FilterPipelineCursor:
+            def __init__(self) -> None:
+                self._one: tuple[object, ...] | None = None
+                self._all: list[tuple[object, ...]] = []
+
+            def __enter__(self) -> "FilterPipelineCursor":
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                pass
+
+            def execute(self, sql: str, params: tuple[object, ...] = ()) -> None:
+                if "to_regclass('public.companies')" in sql:
+                    self._one = ("companies",)
+                elif "information_schema.columns" in sql:
+                    self._one = (1,)
+                elif "FROM raw_postings" in sql and "WHERE COALESCE(processed" in sql:
+                    self._all = raw_rows
+                elif "FROM postings_fact pf" in sql:
+                    self._all = []
+                elif "SELECT company_id" in sql:
+                    target = str(params[0]).lower()
+                    cid = next((i for i, n in companies_rows if n.lower() == target), None)
+                    self._one = (cid,) if cid is not None else None
+                elif "INSERT INTO companies" in sql:
+                    cid = len(companies_rows) + 1
+                    companies_rows.append((cid, str(params[0])))
+                    self._one = (cid,)
+                elif "SELECT location_id" in sql or "SELECT role_category_id" in sql or "SELECT skill_id" in sql:
+                    self._one = None
+                elif "INSERT INTO locations" in sql or "INSERT INTO role_categories" in sql or "INSERT INTO skills" in sql:
+                    self._one = (1,)
+                elif "INSERT INTO postings_fact" in sql:
+                    fact_rows.append(params)
+                    self._one = (len(fact_rows),)
+                elif "UPDATE raw_postings" in sql and "SET processed = TRUE" in sql:
+                    processed_ids.append(int(params[0]))
+
+            def executemany(self, sql: str, seq: object) -> None:
+                pass
+
+            def fetchone(self) -> tuple[object, ...] | None:
+                return self._one
+
+            def fetchall(self) -> list[tuple[object, ...]]:
+                return self._all
+
+        class FilterPipelineConn:
+            def __enter__(self) -> "FilterPipelineConn":
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                pass
+
+            def cursor(self) -> FilterPipelineCursor:
+                return FilterPipelineCursor()
+
+            def commit(self) -> None:
+                nonlocal commit_count
+                commit_count += 1
+
+            def rollback(self) -> None:
+                pass
+
+        with (
+            patch("process_raw.psycopg.connect", return_value=FilterPipelineConn()),
+            patch.object(SkillExtractor, "extract", wraps=SkillExtractor().extract) as mock_extract,
+        ):
+            stats = process_raw_postings("dbname=mock")
+
+        self.assertEqual(stats["fetched"], 7)
+        self.assertEqual(stats["loaded"], 1)
+        self.assertEqual(stats["non_ict_skipped"], 6)
+        self.assertEqual(stats["duplicates_skipped"], 0)
+        self.assertEqual(stats["failed"], 0)
+        # Only the valid ICT posting was stored in postings_fact and ran skill extraction
+        self.assertEqual(len(fact_rows), 1)
+        self.assertEqual(fact_rows[0][0], 16)
+        self.assertEqual(fact_rows[0][4], "Senior Cloud Engineer")
+        self.assertEqual(companies_rows, [(1, "Acme Cloud Sdn Bhd")])
+        self.assertEqual(mock_extract.call_count, 1)
+        # Every skipped and loaded raw_posting row was marked processed=TRUE and committed (plus 1 schema check commit)
+        self.assertEqual(processed_ids, [10, 11, 12, 13, 14, 15, 16])
+        self.assertEqual(commit_count, 8)
 
 
 if __name__ == "__main__":

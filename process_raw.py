@@ -13,7 +13,7 @@ from processing.analytics_loader import AnalyticsLoader
 from processing.clean_text import build_clean_document_text, strip_html
 from processing.company import extract_company_name, normalize_company_name
 from processing.employment_type import normalize_employment_type
-from processing.job_title import normalize_job_title
+from processing.job_title import is_ict_related_job_title, normalize_job_title
 from processing.location import normalize_location
 from processing.posted_date import parse_posted_date
 from processing.role_category import ROLE_CATEGORY_RULES, map_role_category
@@ -38,6 +38,7 @@ __all__ = [
     "extract_salary_range",
     "fetch_unprocessed_raw_postings",
     "get_existing_portal_posting_map",
+    "is_ict_related_job_title",
     "main",
     "map_role_category",
     "normalize_company_name",
@@ -130,6 +131,7 @@ def process_raw_postings(
         "fetched": 0,
         "loaded": 0,
         "duplicates_skipped": 0,
+        "non_ict_skipped": 0,
         "skills_linked": 0,
         "failed": 0,
     }
@@ -196,15 +198,30 @@ def process_raw_postings(
                     stats["duplicates_skipped"] += 1
                     continue
 
+                # 2.1 Skip postings with titles unrelated to the ICT field
+                raw_title = normalize_whitespace(payload.get("title"))
+                job_title = normalize_job_title(raw_title, company=company_name)
+                if not is_ict_related_job_title(job_title):
+                    loader.mark_raw_processed(raw_posting_id)
+                    conn.commit()
+                    stats["non_ict_skipped"] += 1
+                    logger.debug(
+                        "Skipping non-ICT raw_posting_id=%s (%s:%s): %r",
+                        raw_posting_id,
+                        source,
+                        source_posting_id,
+                        job_title or raw_title,
+                    )
+                    continue
+
                 # 2.1 Clean HTML & boilerplate
                 clean_text = build_clean_document_text(payload)
-                raw_title = normalize_whitespace(payload.get("title"))
 
                 # 2.2 Extract skills (Regex + spaCy NLP)
                 extracted_skills = extractor.extract(clean_text)
 
                 # 2.3 Normalize attributes & metadata
-                job_title = normalize_job_title(raw_title) or "Untitled Position"
+                job_title = job_title or "Untitled Position"
                 role_category_name = map_role_category(job_title, payload)
                 salary_min, salary_max = extract_salary_range(payload, clean_text)
                 seniority_level = normalize_seniority_level(raw_title, payload, clean_text)
@@ -251,10 +268,11 @@ def process_raw_postings(
                 )
 
     logger.info(
-        "Processing complete: fetched=%d loaded=%d duplicates_skipped=%d skills_linked=%d failed=%d",
+        "Processing complete: fetched=%d loaded=%d duplicates_skipped=%d non_ict_skipped=%d skills_linked=%d failed=%d",
         stats["fetched"],
         stats["loaded"],
         stats["duplicates_skipped"],
+        stats["non_ict_skipped"],
         stats["skills_linked"],
         stats["failed"],
     )
@@ -268,7 +286,7 @@ def backfill_normalized_job_titles(dsn: str | None = None) -> dict[str, int]:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT pf.posting_id, pf.job_title, rp.raw_json->>'title'
+                SELECT pf.posting_id, pf.job_title, rp.raw_json
                 FROM postings_fact pf
                 JOIN raw_postings rp ON rp.raw_posting_id = pf.raw_posting_id
                 ORDER BY pf.posting_id ASC;
@@ -278,8 +296,20 @@ def backfill_normalized_job_titles(dsn: str | None = None) -> dict[str, int]:
             stats["checked"] = len(rows)
 
             updates: list[tuple[str, int]] = []
-            for posting_id, current_title, raw_title in rows:
-                normalized = (normalize_job_title(raw_title) or "Untitled Position")[:200]
+            for posting_id, current_title, raw_json in rows:
+                if isinstance(raw_json, str):
+                    try:
+                        payload = json.loads(raw_json)
+                    except json.JSONDecodeError:
+                        payload = {}
+                elif isinstance(raw_json, dict):
+                    payload = raw_json
+                else:
+                    payload = {}
+
+                raw_title = payload.get("title") if isinstance(payload.get("title"), str) else None
+                company_name = extract_company_name(payload)
+                normalized = (normalize_job_title(raw_title, company=company_name) or "Untitled Position")[:200]
                 if normalized != current_title:
                     updates.append((normalized, posting_id))
 

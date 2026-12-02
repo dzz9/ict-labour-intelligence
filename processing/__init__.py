@@ -5,7 +5,12 @@ from processing.analytics_loader import AnalyticsLoader
 from processing.clean_text import BOILERPLATE_PATTERNS, build_clean_document_text, strip_html
 from processing.company import extract_company_name, normalize_company_name
 from processing.employment_type import normalize_employment_type
-from processing.job_title import normalize_job_title
+from processing.job_title import (
+    ICT_TITLE_PATTERNS,
+    NON_ICT_TITLE_PATTERNS,
+    is_ict_related_job_title,
+    normalize_job_title,
+)
 from processing.location import (
     CITY_ALIASES,
     CITY_TO_STATE,
@@ -29,7 +34,9 @@ __all__ = [
     "CITY_TO_STATE",
     "ExtractedSkill",
     "FEDERAL_TERRITORIES",
+    "ICT_TITLE_PATTERNS",
     "IGNORED_LOCATION_PARTS",
+    "NON_ICT_TITLE_PATTERNS",
     "ROLE_CATEGORY_RULES",
     "STATE_ALIASES",
     "SkillExtractor",
@@ -38,6 +45,7 @@ __all__ = [
     "ensure_companies_schema",
     "extract_company_name",
     "extract_salary_range",
+    "is_ict_related_job_title",
     "map_role_category",
     "normalize_company_name",
     "normalize_employment_type",
