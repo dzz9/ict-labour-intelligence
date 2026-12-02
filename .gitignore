@@ -1,3 +1,5 @@
+.agents/
+
 # Virtual environments
 venv/
 .venv/

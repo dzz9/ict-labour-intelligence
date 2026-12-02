@@ -19,6 +19,7 @@ from analytics.curriculum_syllabus import (
 )
 from analytics.db import FilterCriteria, build_posting_filter_clause, load_db_dsn
 import collect_data
+import scrape_maukerja
 from analytics.gap_match.job_seeker_match import (
     WELL_MATCHED_THRESHOLD_PCT,
     compute_skill_match_condition,
@@ -295,7 +296,10 @@ class ConfigAndCollectDataTests(unittest.TestCase):
             def execute(self, sql: str, params: tuple = ()) -> None:
                 executed_queries.append((sql, params))
                 if "SELECT source, source_posting_id" in sql:
-                    self._rows = [("jobstreet", "existing-js-1")]
+                    self._rows = [
+                        ("jobstreet", "existing-js-1"),
+                        ("maukerja", "existing-mk-1"),
+                    ]
                 elif "INSERT INTO raw_postings" in sql:
                     self.rowcount = len(params[0])
 
@@ -317,11 +321,13 @@ class ConfigAndCollectDataTests(unittest.TestCase):
 
         js_entered = asyncio.Event()
         li_entered = asyncio.Event()
+        mk_entered = asyncio.Event()
 
         async def fake_jobstreet(existing_posting_ids=None, **kwargs):
             self.assertIn("existing-js-1", existing_posting_ids)
             js_entered.set()
             await asyncio.wait_for(li_entered.wait(), timeout=2.0)
+            await asyncio.wait_for(mk_entered.wait(), timeout=2.0)
             return [
                 {
                     "source": "jobstreet",
@@ -340,6 +346,7 @@ class ConfigAndCollectDataTests(unittest.TestCase):
         async def fake_linkedin(existing_posting_ids=None, **kwargs):
             li_entered.set()
             await asyncio.wait_for(js_entered.wait(), timeout=2.0)
+            await asyncio.wait_for(mk_entered.wait(), timeout=2.0)
             return [
                 {
                     "source": "linkedin",
@@ -349,19 +356,34 @@ class ConfigAndCollectDataTests(unittest.TestCase):
                 }
             ]
 
+        async def fake_maukerja(existing_posting_ids=None, **kwargs):
+            self.assertIn("existing-mk-1", existing_posting_ids)
+            mk_entered.set()
+            await asyncio.wait_for(js_entered.wait(), timeout=2.0)
+            await asyncio.wait_for(li_entered.wait(), timeout=2.0)
+            return [
+                {
+                    "source": "maukerja",
+                    "source_posting_id": "cPP5rMOSgp",
+                    "url": "https://www.maukerja.my/en/job/cPP5rMOSgp-it-engineer-iot",
+                    "raw_json": {"title": "IT Engineer (IOT)"},
+                }
+            ]
+
         with (
             patch("collect_data.psycopg.connect", side_effect=lambda dsn: RecordingConn()),
             patch("collect_data.scrape_jobstreet_jobs", side_effect=fake_jobstreet),
             patch("collect_data.scrape_linkedin_jobs", side_effect=fake_linkedin),
+            patch("collect_data.scrape_maukerja_jobs", side_effect=fake_maukerja),
         ):
             summary = collect_data.collect_data()
 
-        self.assertEqual(summary, {"collected": 3, "unique": 2, "inserted": 2})
+        self.assertEqual(summary, {"collected": 4, "unique": 3, "inserted": 3})
         insert_calls = [q for q in executed_queries if "INSERT INTO raw_postings" in q[0]]
         self.assertEqual(len(insert_calls), 1)
         _, bound_params = insert_calls[0]
-        self.assertEqual(bound_params[0], ["jobstreet", "linkedin"])
-        self.assertEqual(bound_params[1], ["js-101", "li-202"])
+        self.assertEqual(bound_params[0], ["jobstreet", "linkedin", "maukerja"])
+        self.assertEqual(bound_params[1], ["js-101", "li-202", "cPP5rMOSgp"])
 
     def test_collect_data_still_inserts_when_one_scraper_fails(self) -> None:
         insert_calls: list[tuple] = []
@@ -408,16 +430,71 @@ class ConfigAndCollectDataTests(unittest.TestCase):
                 }
             ]
 
+        async def ok_maukerja(**kwargs):
+            return [
+                {
+                    "source": "maukerja",
+                    "source_posting_id": "mk-404",
+                    "url": "https://www.maukerja.my/en/job/mk404-devops-engineer",
+                    "raw_json": {"title": "DevOps Engineer"},
+                }
+            ]
+
         with (
             patch("collect_data.psycopg.connect", side_effect=lambda dsn: RecordingConn()),
             patch("collect_data.scrape_jobstreet_jobs", side_effect=ok_jobstreet),
             patch("collect_data.scrape_linkedin_jobs", side_effect=failing_linkedin),
+            patch("collect_data.scrape_maukerja_jobs", side_effect=ok_maukerja),
         ):
             summary = collect_data.collect_data()
 
-        self.assertEqual(summary["inserted"], 1)
+        self.assertEqual(summary["unique"], 2)
         self.assertEqual(len(insert_calls), 1)
-        self.assertEqual(insert_calls[0][1], ["js-303"])
+        self.assertEqual(insert_calls[0][1], ["js-303", "mk-404"])
+
+    def test_maukerja_helpers_parse_ids_urls_salaries_and_user_agent(self) -> None:
+        self.assertEqual(
+            scrape_maukerja.extract_posting_id(
+                "website_search-cPP5rMOSgp",
+                "https://www.maukerja.my/en/job/cPP5rMOSgp-it-engineer-iot",
+            ),
+            "cPP5rMOSgp",
+        )
+        self.assertEqual(
+            scrape_maukerja.extract_posting_id(
+                None,
+                "https://www.maukerja.my/en/job/4669R1qQGl-graphic-designer-ict?utm_source=x",
+            ),
+            "4669R1qQGl",
+        )
+        self.assertEqual(
+            scrape_maukerja.clean_url("/job/cPP5rMOSgp-it-engineer-iot?ref=search"),
+            "https://www.maukerja.my/en/job/cPP5rMOSgp-it-engineer-iot",
+        )
+        self.assertEqual(
+            scrape_maukerja.build_search_page_url(1),
+            "https://www.maukerja.my/en/jobsearch/ict-jobs-in-malaysia",
+        )
+        self.assertEqual(
+            scrape_maukerja.build_search_page_url(2),
+            "https://www.maukerja.my/en/jobsearch/ict-jobs-in-malaysia?page=2",
+        )
+        self.assertEqual(
+            scrape_maukerja.normalize_salary_label("RM2,500.00 - RM3,800.00 Per Month"),
+            "RM2,500 - RM3,800 Per Month",
+        )
+        self.assertIsNone(scrape_maukerja.normalize_salary_label("Undisclosed"))
+        self.assertEqual(
+            scrape_maukerja.epoch_ms_to_iso_utc(1795968000000),
+            "2026-11-29T16:00:00Z",
+        )
+        self.assertEqual(
+            scrape_maukerja.align_user_agent_with_browser(
+                "Mozilla/5.0 Chrome/124.0.0.0 Safari/537.36",
+                "159.0.8154.6",
+            ),
+            "Mozilla/5.0 Chrome/159.0.8154.6 Safari/537.36",
+        )
 
 
 if __name__ == "__main__":

@@ -1,9 +1,11 @@
 from datetime import date, datetime, timezone
+from decimal import Decimal
 import json
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+import process_raw
 from process_raw import (
     AnalyticsLoader,
     extract_company_name,
@@ -13,6 +15,23 @@ from process_raw import (
     normalize_location,
     process_raw_postings,
 )
+from processing.active_status import determine_is_active
+from processing.analytics_loader import AnalyticsLoader as SplitAnalyticsLoader
+from processing.clean_text import build_clean_document_text, strip_html
+from processing.company import (
+    extract_company_name as split_extract_company_name,
+    normalize_company_name as split_normalize_company_name,
+)
+from processing.employment_type import normalize_employment_type
+from processing.job_title import normalize_job_title as split_normalize_job_title
+from processing.location import normalize_location as split_normalize_location
+from processing.posted_date import parse_posted_date
+from processing.role_category import ROLE_CATEGORY_RULES, map_role_category as split_map_role_category
+from processing.salary import extract_salary_range
+from processing.schema import ensure_companies_schema
+from processing.seniority import normalize_seniority_level
+from processing.skill_extractor import ExtractedSkill, SkillExtractor
+from processing.whitespace import normalize_whitespace
 
 
 class NormalizeJobTitleTests(unittest.TestCase):
@@ -442,6 +461,60 @@ class ExtractCompanyNameTests(unittest.TestCase):
         self.assertEqual(stats["failed"], 0)
         self.assertEqual(companies_rows, [(1, "Le Creuset")])
         self.assertEqual(fact_rows[0][0:2], (1, 1))
+
+
+class SplitProcessingModulesTests(unittest.TestCase):
+    def test_process_raw_reexports_split_module_symbols(self) -> None:
+        self.assertIs(process_raw.normalize_whitespace, normalize_whitespace)
+        self.assertIs(process_raw.strip_html, strip_html)
+        self.assertIs(process_raw.build_clean_document_text, build_clean_document_text)
+        self.assertIs(process_raw.ExtractedSkill, ExtractedSkill)
+        self.assertIs(process_raw.SkillExtractor, SkillExtractor)
+        self.assertIs(process_raw.normalize_job_title, split_normalize_job_title)
+        self.assertIs(process_raw.AnalyticsLoader, SplitAnalyticsLoader)
+        self.assertIs(process_raw.map_role_category, split_map_role_category)
+        self.assertIs(process_raw.ROLE_CATEGORY_RULES, ROLE_CATEGORY_RULES)
+        self.assertIs(process_raw.extract_salary_range, extract_salary_range)
+        self.assertIs(process_raw.normalize_seniority_level, normalize_seniority_level)
+        self.assertIs(process_raw.normalize_employment_type, normalize_employment_type)
+        self.assertIs(process_raw.normalize_location, split_normalize_location)
+        self.assertIs(process_raw.parse_posted_date, parse_posted_date)
+        self.assertIs(process_raw.determine_is_active, determine_is_active)
+        self.assertIs(process_raw.normalize_company_name, split_normalize_company_name)
+        self.assertIs(process_raw.extract_company_name, split_extract_company_name)
+        self.assertIs(process_raw.ensure_companies_schema, ensure_companies_schema)
+
+    def test_split_modules_end_to_end_behaviors(self) -> None:
+        payload = {
+            "title": "  Senior Cloud Engineer (Contract)  ",
+            "description_html": "<p>Build <b>AWS</b> &amp; Kubernetes platforms. Show more</p><script>bad()</script>",
+            "salary": "RM 120,000 - RM 144,000 per annum",
+            "listed_text": "2 weeks ago",
+            "expires_at": "2026-12-01T00:00:00Z",
+        }
+        clean_doc = build_clean_document_text(payload)
+        self.assertIn("Build AWS & Kubernetes platforms.", clean_doc)
+        self.assertNotIn("Show more", clean_doc)
+        self.assertNotIn("bad()", clean_doc)
+
+        skills = SkillExtractor().extract(clean_doc)
+        skill_names = {s.skill_name for s in skills}
+        self.assertIn("AWS", skill_names)
+        self.assertIn("Kubernetes", skill_names)
+
+        self.assertEqual(
+            extract_salary_range(payload, clean_doc),
+            (Decimal("10000.00"), Decimal("12000.00")),
+        )
+        self.assertEqual(normalize_seniority_level(payload["title"], payload, clean_doc), "Senior")
+        self.assertEqual(normalize_employment_type(payload["title"], payload), "Contract")
+        self.assertEqual(parse_posted_date(payload, date(2026, 11, 24)), date(2026, 11, 10))
+        self.assertTrue(
+            determine_is_active(payload, datetime(2026, 11, 24, tzinfo=timezone.utc))
+        )
+        self.assertFalse(
+            determine_is_active(payload, datetime(2026, 12, 5, tzinfo=timezone.utc))
+        )
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ import psycopg
 from analytics.db import DEFAULT_CONFIG_PATH, load_config, load_db_dsn
 from scrape_jobstreet import SOURCE as JOBSTREET_SOURCE, scrape_jobstreet_jobs
 from scrape_linkedin import SOURCE as LINKEDIN_SOURCE, scrape_linkedin_jobs
+from scrape_maukerja import SOURCE as MAUKERJA_SOURCE, scrape_maukerja_jobs
 
 logger = logging.getLogger(__name__)
 
@@ -174,6 +175,15 @@ async def run_scrapers_in_parallel(
         ),
         "scroll_iterations": config.getint("linkedin", "scroll_iterations", fallback=3),
     }
+    maukerja_kwargs = {
+        **shared_kwargs,
+        "base_url": config.get(
+            "maukerja",
+            "base_url",
+            fallback="https://www.maukerja.my/en/jobsearch/ict-jobs-in-malaysia",
+        ),
+        "max_pages": config.getint("maukerja", "max_pages", fallback=3),
+    }
 
     scraper_tasks = [
         (
@@ -188,6 +198,13 @@ async def run_scrapers_in_parallel(
             scrape_linkedin_jobs(
                 existing_posting_ids=existing_lookup.get(LINKEDIN_SOURCE, set()),
                 **linkedin_kwargs,
+            ),
+        ),
+        (
+            MAUKERJA_SOURCE,
+            scrape_maukerja_jobs(
+                existing_posting_ids=existing_lookup.get(MAUKERJA_SOURCE, set()),
+                **maukerja_kwargs,
             ),
         ),
     ]
@@ -224,7 +241,7 @@ async def collect_data_async(config_path: str | Path | None = None) -> dict[str,
 
     with psycopg.connect(dsn) as conn:
         existing_by_source = fetch_existing_posting_ids_by_source(
-            conn, [JOBSTREET_SOURCE, LINKEDIN_SOURCE]
+            conn, [JOBSTREET_SOURCE, LINKEDIN_SOURCE, MAUKERJA_SOURCE]
         )
 
     scraped_postings = await run_scrapers_in_parallel(
