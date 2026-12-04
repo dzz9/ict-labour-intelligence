@@ -13,6 +13,7 @@ from analytics.curriculum_syllabus import (
 from analytics.db import DB_DSN, FilterCriteria
 from analytics.gap_match.syllabus_gap import evaluate_syllabus_gap
 from modules.sidebar_filters import get_cached_filter_metadata
+from widgets.academic_syllabus_input import invalidate_programme_editor_state
 
 WIDGET_META = {
     "id": "academic_curriculum_gap",
@@ -26,6 +27,10 @@ def render(filters: FilterCriteria, meta: dict[str, Any], dsn: str = DB_DSN) -> 
     """Render Syllabus-Skill Comparison Mode toggle, empty-syllabus safeguard prompt, and Gap Indicator Table."""
     programmes = list_programmes(dsn=dsn)
     non_empty_progs = [p["programme_name"] for p in programmes if int(p.get("covered_count", 0)) > 0]
+
+    pending_prog = st.session_state.pop("acad_pending_selected_programme", None)
+    if pending_prog is not None:
+        st.session_state["acad_selected_programme"] = pending_prog
 
     if "acad_selected_programme" not in st.session_state:
         st.session_state["acad_selected_programme"] = non_empty_progs[0] if non_empty_progs else ""
@@ -94,8 +99,9 @@ def render(filters: FilterCriteria, meta: dict[str, Any], dsn: str = DB_DSN) -> 
                         target_name = quick_prog_name.strip() or parsed["suggested_programme"]
                         save_programme_syllabus(target_name, parsed["matched_skill_ids"], dsn=dsn)
                         get_cached_filter_metadata.clear()
-                        st.session_state["acad_selected_programme"] = target_name
-                        st.session_state["syllabus_editor_programme"] = target_name
+                        invalidate_programme_editor_state(target_name)
+                        st.session_state["syllabus_last_saved_programme"] = target_name
+                        st.session_state["acad_pending_selected_programme"] = target_name
                         st.rerun()
                 else:
                     st.error(

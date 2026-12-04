@@ -41,7 +41,11 @@ def render(filters: FilterCriteria, meta: dict[str, Any], dsn: str = DB_DSN) -> 
         return
 
     compare_enabled = bool(st.session_state.get("acad_syllabus_compare_toggle", False))
-    selected_prog = st.session_state.get("acad_selected_programme")
+    selected_prog = (
+        st.session_state["acad_pending_selected_programme"]
+        if "acad_pending_selected_programme" in st.session_state
+        else st.session_state.get("acad_selected_programme")
+    )
     overlay_syllabus = compare_enabled and bool(selected_prog) and has_available_syllabus(selected_prog, dsn=dsn)
 
     if overlay_syllabus:

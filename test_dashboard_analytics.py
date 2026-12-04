@@ -254,6 +254,216 @@ class DashboardEndToEndUITests(unittest.TestCase):
         self.assertTrue(any("Well Matched" in s.value for s in at.success))
 
 
+class AcademicSyllabusInputUITests(unittest.TestCase):
+    def _make_fake_store(self):
+        skills = [
+            {"skill_id": 1, "skill_name": "Python", "skill_category": "Programming Language", "taxonomy_code": "PRG-01"},
+            {"skill_id": 2, "skill_name": "SQL", "skill_category": "Database", "taxonomy_code": "DB-01"},
+            {"skill_id": 3, "skill_name": "Docker", "skill_category": "Cloud & DevOps", "taxonomy_code": "CLD-01"},
+        ]
+        saved: dict[str, set[int]] = {}
+
+        def fake_list_programmes(dsn=None):
+            return [
+                {
+                    "programme_name": prog,
+                    "covered_count": len(ids),
+                    "total_rows": len(skills),
+                    "last_reviewed": "2026-12-04",
+                }
+                for prog, ids in sorted(saved.items())
+            ]
+
+        def fake_get_mapping(programme_name: str, dsn=None):
+            covered = saved.get((programme_name or "").strip(), set())
+            return [
+                {
+                    **sk,
+                    "covered": sk["skill_id"] in covered,
+                    "last_reviewed": "2026-12-04" if programme_name.strip() in saved else None,
+                }
+                for sk in skills
+            ]
+
+        def fake_save(programme_name: str, covered_skill_ids, *, review_date=None, dsn=None):
+            prog = (programme_name or "").strip()
+            saved[prog] = {int(sid) for sid in covered_skill_ids}
+            return {
+                "programme_name": prog,
+                "covered_count": len(saved[prog]),
+                "total_skills": len(skills),
+                "last_reviewed": "2026-12-04",
+            }
+
+        def fake_delete(programme_name: str, dsn=None):
+            return len(skills) if saved.pop((programme_name or "").strip(), None) is not None else 0
+
+        def fake_parse(filename: str, raw_bytes: bytes, dsn=None):
+            data = json.loads(raw_bytes.decode("utf-8"))
+            wanted = {s.lower() for s in data.get("skills", [])}
+            matched = [sk for sk in skills if sk["skill_name"].lower() in wanted]
+            return {
+                "suggested_programme": data.get("programme_name", "Uploaded Prog"),
+                "matched_skill_ids": [sk["skill_id"] for sk in matched],
+                "matched_skill_names": [sk["skill_name"] for sk in matched],
+                "unmatched_items": [],
+            }
+
+        return skills, saved, fake_list_programmes, fake_get_mapping, fake_save, fake_delete, fake_parse
+
+    def test_create_programme_via_upload_shows_mapped_skills_in_edit_mode(self) -> None:
+        _, _, fake_list, fake_mapping, fake_save, fake_delete, fake_parse = self._make_fake_store()
+
+        def script():
+            from analytics.db import FilterCriteria
+            from widgets.academic_syllabus_input import render
+
+            render(FilterCriteria(), {}, dsn="unused")
+
+        with (
+            patch("widgets.academic_syllabus_input.ensure_taxonomy_skills_seeded"),
+            patch("widgets.academic_syllabus_input.list_programmes", side_effect=fake_list),
+            patch("widgets.academic_syllabus_input.get_programme_skill_mapping", side_effect=fake_mapping),
+            patch("widgets.academic_syllabus_input.save_programme_syllabus", side_effect=fake_save),
+            patch("widgets.academic_syllabus_input.delete_programme_syllabus", side_effect=fake_delete),
+            patch("widgets.academic_syllabus_input.parse_uploaded_syllabus_content", side_effect=fake_parse),
+            patch("widgets.academic_syllabus_input.get_cached_filter_metadata.clear"),
+        ):
+            at = AppTest.from_function(script, default_timeout=15).run()
+            self.assertFalse(at.exception)
+
+            # Typing the new programme name creates an initial all-False editor state for "upload test"
+            at.text_input(key="syllabus_new_prog_name").set_value("upload test").run()
+            self.assertFalse(at.exception)
+            self.assertTrue(any("**0** of **3** skills" in c.value for c in at.caption))
+
+            # Upload a syllabus file and save directly
+            payload = json.dumps({"skills": ["Python", "SQL"]}).encode("utf-8")
+            at.file_uploader(key="syllabus_input_file_uploader").upload("syllabus.json", payload).run()
+            self.assertFalse(at.exception)
+
+            at.button(key="btn_apply_uploaded_syllabus").click().run()
+            self.assertFalse(at.exception)
+            self.assertTrue(any("**2** of **3** skills" in c.value for c in at.caption))
+
+            # Switch to Edit Existing Programme: mappings must show up immediately without manual rerun
+            at.radio(key="syllabus_input_mode").set_value("Edit Existing Programme").run()
+            self.assertFalse(at.exception)
+            self.assertEqual(at.selectbox(key="syllabus_editor_programme_select").value, "upload test")
+            self.assertTrue(
+                any("Currently marked covered for **upload test**: **2** of **3** skills." in c.value for c in at.caption)
+            )
+            editor_df = at.data_editor[0].value
+            covered_names = set(editor_df.loc[editor_df["covered"], "skill_name"])
+            self.assertEqual(covered_names, {"Python", "SQL"})
+
+    def test_create_programme_manually_with_whitespace_and_edit_toggle(self) -> None:
+        _, _, fake_list, fake_mapping, fake_save, fake_delete, fake_parse = self._make_fake_store()
+
+        def script():
+            from analytics.db import FilterCriteria
+            from widgets.academic_syllabus_input import render
+
+            render(FilterCriteria(), {}, dsn="unused")
+
+        with (
+            patch("widgets.academic_syllabus_input.ensure_taxonomy_skills_seeded"),
+            patch("widgets.academic_syllabus_input.list_programmes", side_effect=fake_list),
+            patch("widgets.academic_syllabus_input.get_programme_skill_mapping", side_effect=fake_mapping),
+            patch("widgets.academic_syllabus_input.save_programme_syllabus", side_effect=fake_save),
+            patch("widgets.academic_syllabus_input.delete_programme_syllabus", side_effect=fake_delete),
+            patch("widgets.academic_syllabus_input.parse_uploaded_syllabus_content", side_effect=fake_parse),
+            patch("widgets.academic_syllabus_input.get_cached_filter_metadata.clear"),
+        ):
+            at = AppTest.from_function(script, default_timeout=15).run()
+            at.text_input(key="syllabus_new_prog_name").set_value("  manual test  ").run()
+            self.assertFalse(at.exception)
+
+            editor_key = at.session_state["syllabus_active_editor_key"]
+            # Check row 0 (Python), then immediately uncheck it, then check row 0 + row 2 (Docker)
+            at.session_state[editor_key] = {"edited_rows": {0: {"covered": True}}, "added_rows": [], "deleted_rows": []}
+            at.run()
+            self.assertTrue(any("**1** of **3** skills" in c.value for c in at.caption))
+
+            at.session_state[editor_key] = {"edited_rows": {}, "added_rows": [], "deleted_rows": []}
+            at.run()
+            self.assertTrue(any("**0** of **3** skills" in c.value for c in at.caption))
+
+            at.session_state[editor_key] = {
+                "edited_rows": {0: {"covered": True}, 2: {"covered": True}},
+                "added_rows": [],
+                "deleted_rows": [],
+            }
+            at.run()
+            at.button(key="btn_save_syllabus_db").click().run()
+            self.assertFalse(at.exception)
+
+            at.radio(key="syllabus_input_mode").set_value("Edit Existing Programme").run()
+            self.assertFalse(at.exception)
+            self.assertEqual(at.selectbox(key="syllabus_editor_programme_select").value, "manual test")
+            editor_df = at.data_editor[0].value
+            covered_names = set(editor_df.loc[editor_df["covered"], "skill_name"])
+            self.assertEqual(covered_names, {"Python", "Docker"})
+
+    def test_save_programme_while_compare_mode_active_updates_selection_safely(self) -> None:
+        _, saved, fake_list, fake_mapping, fake_save, fake_delete, fake_parse = self._make_fake_store()
+        saved["Existing Prog"] = {1}
+
+        def fake_eval_gap(programme_name, filters=None, top_market_limit=50, dsn=None):
+            from analytics.gap_match.syllabus_gap import SyllabusGapReport
+
+            return SyllabusGapReport(
+                syllabus_available=True,
+                programme_name=programme_name,
+                available_programmes=list(saved.keys()),
+                prompt_message=None,
+                market_skill_coverage_pct=50.0,
+                demand_weighted_coverage_pct=50.0,
+                aligned_market_skills=["Python"],
+                missing_market_skills=["SQL"],
+                low_demand_syllabus_skills=[],
+                indicator_table=pd.DataFrame(),
+            )
+
+        def script():
+            from analytics.db import FilterCriteria
+            from widgets import academic_curriculum_gap, academic_syllabus_input
+
+            academic_curriculum_gap.render(FilterCriteria(), {}, dsn="unused")
+            academic_syllabus_input.render(FilterCriteria(), {}, dsn="unused")
+
+        with (
+            patch("widgets.academic_curriculum_gap.list_programmes", side_effect=fake_list),
+            patch("widgets.academic_curriculum_gap.evaluate_syllabus_gap", side_effect=fake_eval_gap),
+            patch("widgets.academic_syllabus_input.ensure_taxonomy_skills_seeded"),
+            patch("widgets.academic_syllabus_input.list_programmes", side_effect=fake_list),
+            patch("widgets.academic_syllabus_input.get_programme_skill_mapping", side_effect=fake_mapping),
+            patch("widgets.academic_syllabus_input.save_programme_syllabus", side_effect=fake_save),
+            patch("widgets.academic_syllabus_input.delete_programme_syllabus", side_effect=fake_delete),
+            patch("widgets.academic_syllabus_input.parse_uploaded_syllabus_content", side_effect=fake_parse),
+            patch("widgets.academic_syllabus_input.get_cached_filter_metadata.clear"),
+        ):
+            at = AppTest.from_function(script, default_timeout=15).run()
+            self.assertFalse(at.exception)
+
+            at.toggle(key="acad_syllabus_compare_toggle").set_value(True).run()
+            self.assertFalse(at.exception)
+            self.assertEqual(at.selectbox(key="acad_selected_programme").value, "Existing Prog")
+
+            at.text_input(key="syllabus_new_prog_name").set_value("upload test").run()
+            payload = json.dumps({"skills": ["Python", "Docker"]}).encode("utf-8")
+            at.file_uploader(key="syllabus_input_file_uploader").upload("syllabus.json", payload).run()
+            at.button(key="btn_apply_uploaded_syllabus").click().run()
+            self.assertFalse(at.exception)
+            self.assertEqual(at.selectbox(key="acad_selected_programme").value, "upload test")
+
+            at.radio(key="syllabus_input_mode").set_value("Edit Existing Programme").run()
+            self.assertFalse(at.exception)
+            self.assertEqual(at.selectbox(key="syllabus_editor_programme_select").value, "upload test")
+            editor_df = at.data_editor[0].value
+            self.assertEqual(set(editor_df.loc[editor_df["covered"], "skill_name"]), {"Python", "Docker"})
+
+
 class ConfigAndCollectDataTests(unittest.TestCase):
     def test_load_db_dsn_reads_ini_with_percent_characters_and_validates_section(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
