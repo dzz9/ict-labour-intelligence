@@ -1,15 +1,26 @@
 .agents/
 
+# Environment variables & secrets (never commit credentials)
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
 # Virtual environments
 venv/
 .venv/
 env/
-.env/
 ENV/
 
 # Python cache and build files
 __pycache__/
 *.py[cod]
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
 # Streamlit agent skills (environment-specific symlinks)
 .agents/skills/developing-with-streamlit

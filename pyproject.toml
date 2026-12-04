@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ict-labour-intelligence"
+version = "0.1.0"
+description = "Automated web-scraping pipeline, NLP processing ETL, and analytics dashboard for Malaysian ICT labour market intelligence."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "psycopg[binary]>=3.1",
+]
+
+[project.optional-dependencies]
+scraper = [
+    "playwright>=1.40",
+]
+processing = [
+    "spacy>=3.7",
+]
+dashboard = [
+    "streamlit>=1.40",
+    "pandas>=2.2",
+    "altair>=5.0",
+    "pydeck>=0.9",
+    "openpyxl>=3.1",
+]
+all = [
+    "ict-labour-intelligence[scraper,processing,dashboard]",
+]
+
+[project.scripts]
+ict-collect = "scraper.collector:main"
+ict-process = "processing.pipeline:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]

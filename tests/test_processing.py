@@ -2,11 +2,16 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 import json
 from pathlib import Path
+import sys
 import unittest
 from unittest.mock import patch
 
-import process_raw
-from process_raw import (
+_SRC_DIR = str(Path(__file__).resolve().parents[1] / "src")
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
+
+from processing import pipeline as process_raw
+from processing.pipeline import (
     AnalyticsLoader,
     extract_company_name,
     is_ict_related_job_title,
@@ -308,7 +313,7 @@ class NormalizeJobTitleTests(unittest.TestCase):
                 self.assertEqual(normalize_job_title(raw), raw)
 
     def test_maukerja_sample_payloads_title_normalization(self) -> None:
-        sample_dir = Path(__file__).resolve().parent / "sample_data"
+        sample_dir = Path(__file__).resolve().parent / "fixtures"
         mandarin_sample = json.loads(
             (sample_dir / "sample-maukerja-ICCGwgQXcP.json").read_text(encoding="utf-8")
         )
@@ -379,7 +384,7 @@ class NormalizeJobTitleTests(unittest.TestCase):
             def commit(self) -> None:
                 pass
 
-        with patch("process_raw.psycopg.connect", return_value=BackfillConn()):
+        with patch("processing.pipeline.psycopg.connect", return_value=BackfillConn()):
             stats = process_raw.backfill_normalized_job_titles("dbname=mock")
 
         self.assertEqual(stats, {"checked": 2, "updated": 2})
@@ -621,7 +626,7 @@ class ExtractCompanyNameTests(unittest.TestCase):
         self.assertEqual(inserted_facts[0][0:4], (10, cid1, 2, 3))
 
     def test_sample_linkedin_payload_and_process_raw_postings_pipeline(self) -> None:
-        sample_path = Path(__file__).resolve().parent / "sample-linkedin-4468715033.json"
+        sample_path = Path(__file__).resolve().parent / "fixtures" / "sample-linkedin-4468715033.json"
         sample_payload = json.loads(sample_path.read_text(encoding="utf-8"))
         self.assertEqual(extract_company_name(sample_payload), "Le Creuset")
 
@@ -701,7 +706,7 @@ class ExtractCompanyNameTests(unittest.TestCase):
             def rollback(self) -> None:
                 pass
 
-        with patch("process_raw.psycopg.connect", return_value=PipelineConn()):
+        with patch("processing.pipeline.psycopg.connect", return_value=PipelineConn()):
             stats = process_raw_postings("dbname=mock")
 
         self.assertEqual(stats["loaded"], 1)
@@ -1015,7 +1020,7 @@ class IsIctRelatedJobTitleTests(unittest.TestCase):
                 pass
 
         with (
-            patch("process_raw.psycopg.connect", return_value=FilterPipelineConn()),
+            patch("processing.pipeline.psycopg.connect", return_value=FilterPipelineConn()),
             patch.object(SkillExtractor, "extract", wraps=SkillExtractor().extract) as mock_extract,
         ):
             stats = process_raw_postings("dbname=mock")

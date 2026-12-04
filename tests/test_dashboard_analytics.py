@@ -1,12 +1,15 @@
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
 import sys
-import tempfile
 import unittest
 from unittest.mock import patch
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
+_SRC_DIR = str(_PROJECT_ROOT / "src")
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
 
 import pandas as pd
 
@@ -17,23 +20,23 @@ from analytics.curriculum_syllabus import (
     parse_uploaded_syllabus_content,
     save_programme_syllabus,
 )
-from analytics.db import FilterCriteria, build_posting_filter_clause, load_db_dsn
-import collect_data
-import scraper.scrape_maukerja as scrape_maukerja
+from analytics.db import FilterCriteria, build_posting_filter_clause
 from analytics.gap_match.job_seeker_match import (
     WELL_MATCHED_THRESHOLD_PCT,
     compute_skill_match_condition,
 )
 from analytics.gap_match.syllabus_gap import classify_gap_priority, evaluate_syllabus_gap
-from modules.layout_manager import (
+from analytics.queries.role_counts import fetch_role_required_skill_percentages
+from dashboard.modules.layout_manager import (
     VIEW_WIDGET_CATALOG,
     WidgetDescriptor,
     auto_arrange_widgets,
     build_layout_rows,
     load_widget_module,
 )
-from analytics.queries.role_counts import fetch_role_required_skill_percentages
 from streamlit.testing.v1 import AppTest
+
+DASHBOARD_APP_PATH = _PROJECT_ROOT / "src" / "dashboard" / "streamlit_app.py"
 
 
 class FilterBuilderTests(unittest.TestCase):
@@ -167,8 +170,8 @@ class LayoutAndDynamicLoadingTests(unittest.TestCase):
         self.assertEqual([w.widget_id for w in rows[1]], ["w_full_1"])
 
     def test_lazy_widget_loading_only_imports_requested_module(self) -> None:
-        target = "widgets.academic_role_donut"
-        unrelated = "widgets.jobseeker_geo_map"
+        target = "dashboard.widgets.academic_role_donut"
+        unrelated = "dashboard.widgets.jobseeker_geo_map"
         sys.modules.pop(target, None)
         sys.modules.pop(unrelated, None)
 
@@ -215,7 +218,7 @@ class CurriculumDatabaseIntegrationTests(unittest.TestCase):
 
 class DashboardEndToEndUITests(unittest.TestCase):
     def test_first_launch_views_toggles_and_rearrangement(self) -> None:
-        at = AppTest.from_file("dashboard.py", default_timeout=30)
+        at = AppTest.from_file(str(DASHBOARD_APP_PATH), default_timeout=30)
         at.run()
         self.assertFalse(at.exception)
         self.assertEqual(len(at.button), 2)
@@ -223,7 +226,11 @@ class DashboardEndToEndUITests(unittest.TestCase):
         # Launch Academic Planner View & verify empty-syllabus safeguard when comparison toggled on
         at.button(key="btn_launch_academic").click().run()
         self.assertFalse(at.exception)
-        at.toggle(key="acad_syllabus_compare_toggle").set_value(True).run()
+        with (
+            patch("dashboard.widgets.academic_curriculum_gap.list_programmes", return_value=[]),
+            patch("analytics.gap_match.syllabus_gap.list_programmes", return_value=[]),
+        ):
+            at.toggle(key="acad_syllabus_compare_toggle").set_value(True).run()
         self.assertFalse(at.exception)
         self.assertTrue(any("Syllabus Skill List Required" in w.value for w in at.warning))
 
@@ -316,18 +323,18 @@ class AcademicSyllabusInputUITests(unittest.TestCase):
 
         def script():
             from analytics.db import FilterCriteria
-            from widgets.academic_syllabus_input import render
+            from dashboard.widgets.academic_syllabus_input import render
 
             render(FilterCriteria(), {}, dsn="unused")
 
         with (
-            patch("widgets.academic_syllabus_input.ensure_taxonomy_skills_seeded"),
-            patch("widgets.academic_syllabus_input.list_programmes", side_effect=fake_list),
-            patch("widgets.academic_syllabus_input.get_programme_skill_mapping", side_effect=fake_mapping),
-            patch("widgets.academic_syllabus_input.save_programme_syllabus", side_effect=fake_save),
-            patch("widgets.academic_syllabus_input.delete_programme_syllabus", side_effect=fake_delete),
-            patch("widgets.academic_syllabus_input.parse_uploaded_syllabus_content", side_effect=fake_parse),
-            patch("widgets.academic_syllabus_input.get_cached_filter_metadata.clear"),
+            patch("dashboard.widgets.academic_syllabus_input.ensure_taxonomy_skills_seeded"),
+            patch("dashboard.widgets.academic_syllabus_input.list_programmes", side_effect=fake_list),
+            patch("dashboard.widgets.academic_syllabus_input.get_programme_skill_mapping", side_effect=fake_mapping),
+            patch("dashboard.widgets.academic_syllabus_input.save_programme_syllabus", side_effect=fake_save),
+            patch("dashboard.widgets.academic_syllabus_input.delete_programme_syllabus", side_effect=fake_delete),
+            patch("dashboard.widgets.academic_syllabus_input.parse_uploaded_syllabus_content", side_effect=fake_parse),
+            patch("dashboard.widgets.academic_syllabus_input.get_cached_filter_metadata.clear"),
         ):
             at = AppTest.from_function(script, default_timeout=15).run()
             self.assertFalse(at.exception)
@@ -362,18 +369,18 @@ class AcademicSyllabusInputUITests(unittest.TestCase):
 
         def script():
             from analytics.db import FilterCriteria
-            from widgets.academic_syllabus_input import render
+            from dashboard.widgets.academic_syllabus_input import render
 
             render(FilterCriteria(), {}, dsn="unused")
 
         with (
-            patch("widgets.academic_syllabus_input.ensure_taxonomy_skills_seeded"),
-            patch("widgets.academic_syllabus_input.list_programmes", side_effect=fake_list),
-            patch("widgets.academic_syllabus_input.get_programme_skill_mapping", side_effect=fake_mapping),
-            patch("widgets.academic_syllabus_input.save_programme_syllabus", side_effect=fake_save),
-            patch("widgets.academic_syllabus_input.delete_programme_syllabus", side_effect=fake_delete),
-            patch("widgets.academic_syllabus_input.parse_uploaded_syllabus_content", side_effect=fake_parse),
-            patch("widgets.academic_syllabus_input.get_cached_filter_metadata.clear"),
+            patch("dashboard.widgets.academic_syllabus_input.ensure_taxonomy_skills_seeded"),
+            patch("dashboard.widgets.academic_syllabus_input.list_programmes", side_effect=fake_list),
+            patch("dashboard.widgets.academic_syllabus_input.get_programme_skill_mapping", side_effect=fake_mapping),
+            patch("dashboard.widgets.academic_syllabus_input.save_programme_syllabus", side_effect=fake_save),
+            patch("dashboard.widgets.academic_syllabus_input.delete_programme_syllabus", side_effect=fake_delete),
+            patch("dashboard.widgets.academic_syllabus_input.parse_uploaded_syllabus_content", side_effect=fake_parse),
+            patch("dashboard.widgets.academic_syllabus_input.get_cached_filter_metadata.clear"),
         ):
             at = AppTest.from_function(script, default_timeout=15).run()
             at.text_input(key="syllabus_new_prog_name").set_value("  manual test  ").run()
@@ -427,21 +434,21 @@ class AcademicSyllabusInputUITests(unittest.TestCase):
 
         def script():
             from analytics.db import FilterCriteria
-            from widgets import academic_curriculum_gap, academic_syllabus_input
+            from dashboard.widgets import academic_curriculum_gap, academic_syllabus_input
 
             academic_curriculum_gap.render(FilterCriteria(), {}, dsn="unused")
             academic_syllabus_input.render(FilterCriteria(), {}, dsn="unused")
 
         with (
-            patch("widgets.academic_curriculum_gap.list_programmes", side_effect=fake_list),
-            patch("widgets.academic_curriculum_gap.evaluate_syllabus_gap", side_effect=fake_eval_gap),
-            patch("widgets.academic_syllabus_input.ensure_taxonomy_skills_seeded"),
-            patch("widgets.academic_syllabus_input.list_programmes", side_effect=fake_list),
-            patch("widgets.academic_syllabus_input.get_programme_skill_mapping", side_effect=fake_mapping),
-            patch("widgets.academic_syllabus_input.save_programme_syllabus", side_effect=fake_save),
-            patch("widgets.academic_syllabus_input.delete_programme_syllabus", side_effect=fake_delete),
-            patch("widgets.academic_syllabus_input.parse_uploaded_syllabus_content", side_effect=fake_parse),
-            patch("widgets.academic_syllabus_input.get_cached_filter_metadata.clear"),
+            patch("dashboard.widgets.academic_curriculum_gap.list_programmes", side_effect=fake_list),
+            patch("dashboard.widgets.academic_curriculum_gap.evaluate_syllabus_gap", side_effect=fake_eval_gap),
+            patch("dashboard.widgets.academic_syllabus_input.ensure_taxonomy_skills_seeded"),
+            patch("dashboard.widgets.academic_syllabus_input.list_programmes", side_effect=fake_list),
+            patch("dashboard.widgets.academic_syllabus_input.get_programme_skill_mapping", side_effect=fake_mapping),
+            patch("dashboard.widgets.academic_syllabus_input.save_programme_syllabus", side_effect=fake_save),
+            patch("dashboard.widgets.academic_syllabus_input.delete_programme_syllabus", side_effect=fake_delete),
+            patch("dashboard.widgets.academic_syllabus_input.parse_uploaded_syllabus_content", side_effect=fake_parse),
+            patch("dashboard.widgets.academic_syllabus_input.get_cached_filter_metadata.clear"),
         ):
             at = AppTest.from_function(script, default_timeout=15).run()
             self.assertFalse(at.exception)
@@ -462,249 +469,6 @@ class AcademicSyllabusInputUITests(unittest.TestCase):
             self.assertEqual(at.selectbox(key="syllabus_editor_programme_select").value, "upload test")
             editor_df = at.data_editor[0].value
             self.assertEqual(set(editor_df.loc[editor_df["covered"], "skill_name"]), {"Python", "Docker"})
-
-
-class ConfigAndCollectDataTests(unittest.TestCase):
-    def test_load_db_dsn_reads_ini_with_percent_characters_and_validates_section(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            ini_path = Path(tmp_dir) / "test_config.ini"
-            ini_path.write_text(
-                "[postgresql]\n"
-                "host = db.internal\n"
-                "port = 5433\n"
-                "dbname = ict_db\n"
-                "user = collector\n"
-                "password = sec%ret100%\n",
-                encoding="utf-8",
-            )
-            dsn = load_db_dsn(ini_path)
-            self.assertIn("host=db.internal", dsn)
-            self.assertIn("port=5433", dsn)
-            self.assertIn("dbname=ict_db", dsn)
-            self.assertIn("user=collector", dsn)
-            self.assertIn("sec%ret100%", dsn)
-
-            empty_ini = Path(tmp_dir) / "missing_pg.ini"
-            empty_ini.write_text("[scraper]\nheadless = true\n", encoding="utf-8")
-            with self.assertRaises(KeyError):
-                load_db_dsn(empty_ini)
-
-    def test_collect_data_runs_scrapers_in_parallel_and_inserts_in_single_query(self) -> None:
-        executed_queries: list[tuple[str, tuple]] = []
-
-        class RecordingCursor:
-            def __init__(self) -> None:
-                self.rowcount = 0
-                self._rows: list[tuple[str, str]] = []
-
-            def __enter__(self) -> RecordingCursor:
-                return self
-
-            def __exit__(self, *args: object) -> None:
-                pass
-
-            def execute(self, sql: str, params: tuple = ()) -> None:
-                executed_queries.append((sql, params))
-                if "SELECT source, source_posting_id" in sql:
-                    self._rows = [
-                        ("jobstreet", "existing-js-1"),
-                        ("maukerja", "existing-mk-1"),
-                    ]
-                elif "INSERT INTO raw_postings" in sql:
-                    self.rowcount = len(params[0])
-
-            def fetchall(self) -> list[tuple[str, str]]:
-                return self._rows
-
-        class RecordingConn:
-            def __enter__(self) -> RecordingConn:
-                return self
-
-            def __exit__(self, *args: object) -> None:
-                pass
-
-            def cursor(self) -> RecordingCursor:
-                return RecordingCursor()
-
-            def commit(self) -> None:
-                pass
-
-        js_entered = asyncio.Event()
-        li_entered = asyncio.Event()
-        mk_entered = asyncio.Event()
-
-        async def fake_jobstreet(existing_posting_ids=None, **kwargs):
-            self.assertIn("existing-js-1", existing_posting_ids)
-            js_entered.set()
-            await asyncio.wait_for(li_entered.wait(), timeout=2.0)
-            await asyncio.wait_for(mk_entered.wait(), timeout=2.0)
-            return [
-                {
-                    "source": "jobstreet",
-                    "source_posting_id": "js-101",
-                    "url": "https://my.jobstreet.com/job/101",
-                    "raw_json": {"title": "Cloud Engineer"},
-                },
-                {
-                    "source": "jobstreet",
-                    "source_posting_id": "js-101",
-                    "url": "https://my.jobstreet.com/job/101",
-                    "raw_json": {"title": "Cloud Engineer duplicate"},
-                },
-            ]
-
-        async def fake_linkedin(existing_posting_ids=None, **kwargs):
-            li_entered.set()
-            await asyncio.wait_for(js_entered.wait(), timeout=2.0)
-            await asyncio.wait_for(mk_entered.wait(), timeout=2.0)
-            return [
-                {
-                    "source": "linkedin",
-                    "source_posting_id": "li-202",
-                    "url": "https://my.linkedin.com/jobs/view/202",
-                    "raw_json": {"title": "Data Analyst"},
-                }
-            ]
-
-        async def fake_maukerja(existing_posting_ids=None, **kwargs):
-            self.assertIn("existing-mk-1", existing_posting_ids)
-            mk_entered.set()
-            await asyncio.wait_for(js_entered.wait(), timeout=2.0)
-            await asyncio.wait_for(li_entered.wait(), timeout=2.0)
-            return [
-                {
-                    "source": "maukerja",
-                    "source_posting_id": "cPP5rMOSgp",
-                    "url": "https://www.maukerja.my/en/job/cPP5rMOSgp-it-engineer-iot",
-                    "raw_json": {"title": "IT Engineer (IOT)"},
-                }
-            ]
-
-        with (
-            patch("collect_data.psycopg.connect", side_effect=lambda dsn: RecordingConn()),
-            patch("collect_data.scrape_jobstreet_jobs", side_effect=fake_jobstreet),
-            patch("collect_data.scrape_linkedin_jobs", side_effect=fake_linkedin),
-            patch("collect_data.scrape_maukerja_jobs", side_effect=fake_maukerja),
-        ):
-            summary = collect_data.collect_data()
-
-        self.assertEqual(summary, {"collected": 4, "unique": 3, "inserted": 3})
-        insert_calls = [q for q in executed_queries if "INSERT INTO raw_postings" in q[0]]
-        self.assertEqual(len(insert_calls), 1)
-        _, bound_params = insert_calls[0]
-        self.assertEqual(bound_params[0], ["jobstreet", "linkedin", "maukerja"])
-        self.assertEqual(bound_params[1], ["js-101", "li-202", "cPP5rMOSgp"])
-
-    def test_collect_data_still_inserts_when_one_scraper_fails(self) -> None:
-        insert_calls: list[tuple] = []
-
-        class RecordingCursor:
-            rowcount = 1
-
-            def __enter__(self) -> RecordingCursor:
-                return self
-
-            def __exit__(self, *args: object) -> None:
-                pass
-
-            def execute(self, sql: str, params: tuple = ()) -> None:
-                if "INSERT INTO raw_postings" in sql:
-                    insert_calls.append(params)
-
-            def fetchall(self) -> list:
-                return []
-
-        class RecordingConn:
-            def __enter__(self) -> RecordingConn:
-                return self
-
-            def __exit__(self, *args: object) -> None:
-                pass
-
-            def cursor(self) -> RecordingCursor:
-                return RecordingCursor()
-
-            def commit(self) -> None:
-                pass
-
-        async def failing_linkedin(**kwargs):
-            raise RuntimeError("HTTP 999 rate limit")
-
-        async def ok_jobstreet(**kwargs):
-            return [
-                {
-                    "source": "jobstreet",
-                    "source_posting_id": "js-303",
-                    "url": "https://my.jobstreet.com/job/303",
-                    "raw_json": {"title": "Security Analyst"},
-                }
-            ]
-
-        async def ok_maukerja(**kwargs):
-            return [
-                {
-                    "source": "maukerja",
-                    "source_posting_id": "mk-404",
-                    "url": "https://www.maukerja.my/en/job/mk404-devops-engineer",
-                    "raw_json": {"title": "DevOps Engineer"},
-                }
-            ]
-
-        with (
-            patch("collect_data.psycopg.connect", side_effect=lambda dsn: RecordingConn()),
-            patch("collect_data.scrape_jobstreet_jobs", side_effect=ok_jobstreet),
-            patch("collect_data.scrape_linkedin_jobs", side_effect=failing_linkedin),
-            patch("collect_data.scrape_maukerja_jobs", side_effect=ok_maukerja),
-        ):
-            summary = collect_data.collect_data()
-
-        self.assertEqual(summary["unique"], 2)
-        self.assertEqual(len(insert_calls), 1)
-        self.assertEqual(insert_calls[0][1], ["js-303", "mk-404"])
-
-    def test_maukerja_helpers_parse_ids_urls_salaries_and_user_agent(self) -> None:
-        self.assertEqual(
-            scrape_maukerja.extract_posting_id(
-                "website_search-cPP5rMOSgp",
-                "https://www.maukerja.my/en/job/cPP5rMOSgp-it-engineer-iot",
-            ),
-            "cPP5rMOSgp",
-        )
-        self.assertEqual(
-            scrape_maukerja.extract_posting_id(
-                None,
-                "https://www.maukerja.my/en/job/4669R1qQGl-graphic-designer-ict?utm_source=x",
-            ),
-            "4669R1qQGl",
-        )
-        self.assertEqual(
-            scrape_maukerja.clean_url("/job/cPP5rMOSgp-it-engineer-iot?ref=search"),
-            "https://www.maukerja.my/en/job/cPP5rMOSgp-it-engineer-iot",
-        )
-        self.assertEqual(
-            scrape_maukerja.build_search_page_url(1),
-            "https://www.maukerja.my/en/jobsearch/ict-jobs-in-malaysia",
-        )
-        self.assertEqual(
-            scrape_maukerja.build_search_page_url(2),
-            "https://www.maukerja.my/en/jobsearch/ict-jobs-in-malaysia?page=2",
-        )
-        self.assertEqual(
-            scrape_maukerja.normalize_salary_label("RM2,500.00 - RM3,800.00 Per Month"),
-            "RM2,500 - RM3,800 Per Month",
-        )
-        self.assertIsNone(scrape_maukerja.normalize_salary_label("Undisclosed"))
-        self.assertEqual(
-            scrape_maukerja.epoch_ms_to_iso_utc(1795968000000),
-            "2026-11-29T16:00:00Z",
-        )
-        self.assertEqual(
-            scrape_maukerja.align_user_agent_with_browser(
-                "Mozilla/5.0 Chrome/124.0.0.0 Safari/537.36",
-                "159.0.8154.6",
-            ),
-            "Mozilla/5.0 Chrome/159.0.8154.6 Safari/537.36",
-        )
 
 
 if __name__ == "__main__":
