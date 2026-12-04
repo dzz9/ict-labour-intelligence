@@ -11,7 +11,7 @@ from typing import Any
 import pandas as pd
 
 from analytics.db import DB_DSN, get_connection
-from skill_taxonomy import SKILL_TAXONOMY, SkillSpec
+from processing.skill_taxonomy import SKILL_TAXONOMY, SkillSpec
 
 
 def _taxonomy_by_lower_name() -> dict[str, SkillSpec]:

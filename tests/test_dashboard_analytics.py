@@ -19,7 +19,7 @@ from analytics.curriculum_syllabus import (
 )
 from analytics.db import FilterCriteria, build_posting_filter_clause, load_db_dsn
 import collect_data
-import scrape_maukerja
+import scraper.scrape_maukerja as scrape_maukerja
 from analytics.gap_match.job_seeker_match import (
     WELL_MATCHED_THRESHOLD_PCT,
     compute_skill_match_condition,

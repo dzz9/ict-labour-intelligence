@@ -12,9 +12,9 @@ from typing import Any
 import psycopg
 
 from analytics.db import DEFAULT_CONFIG_PATH, load_config, load_db_dsn
-from scrape_jobstreet import SOURCE as JOBSTREET_SOURCE, scrape_jobstreet_jobs
-from scrape_linkedin import SOURCE as LINKEDIN_SOURCE, scrape_linkedin_jobs
-from scrape_maukerja import SOURCE as MAUKERJA_SOURCE, scrape_maukerja_jobs
+from scraper.scrape_jobstreet import SOURCE as JOBSTREET_SOURCE, scrape_jobstreet_jobs
+from scraper.scrape_linkedin import SOURCE as LINKEDIN_SOURCE, scrape_linkedin_jobs
+from scraper.scrape_maukerja import SOURCE as MAUKERJA_SOURCE, scrape_maukerja_jobs
 
 logger = logging.getLogger(__name__)
 

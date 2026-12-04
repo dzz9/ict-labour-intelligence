@@ -14,7 +14,7 @@ except ImportError:  # pragma: no cover - optional runtime fallback
     PhraseMatcher = None
 
 from analytics.db import load_config
-from skill_taxonomy import SKILL_TAXONOMY, SkillSpec
+from processing.skill_taxonomy import SKILL_TAXONOMY, SkillSpec
 
 logger = logging.getLogger(__name__)
 
